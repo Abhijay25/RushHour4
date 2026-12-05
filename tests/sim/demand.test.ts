@@ -266,10 +266,55 @@ describe("estimateDemand exit budgets", () => {
     expect(total(estimateDemand(net, { hour: 18 }))).toBeCloseTo(1400, 6);
   });
 
-  it("balances only over exits some entry can reach, keeping a constrained entry's trips", () => {
+  it("sends through trips that do not fit the narrower exit to another exit with room", () => {
+    // 2800 in; 85% (2380) asks for M, which takes 1400. The other 980 join the 420 rest, and Z has room
+    // for all 1400 (10 residential lanes, budget 1800).
+    const net: Network = {
+      nodes: [X1, J, M, Z],
+      links: [motorway("X1-J", X1, J, 2), motorway("J-M", J, M, 1), road("J-Z", J, Z, { roadType: "residential", lanes: 10, capacityPerLaneVph: 1200 })],
+      bannedTurns: [], entries: ["X1"], exits: ["M", "Z"],
+    };
+    const d = estimateDemand(net, { hour: 18 });
+    expect(total(d)).toBeCloseTo(2800, 6);
+    expect(d.find((r) => r.to === "M")!.vph).toBeCloseTo(1400, 6);
+  });
+
+  it("holds unnamed side streets merging into one small exit to its budget", () => {
+    // Two residential entries of 180 each, one residential exit that typically takes 180.
+    const A = far("A", 1.312, 103.761); const B = far("B", 1.318, 103.761); const E2 = far("E2", 1.315, 103.769);
+    const res = (id: string, a: RoadNode, b: RoadNode) => road(id, a, b, { roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 });
+    const net: Network = {
+      nodes: [A, B, J, E2],
+      links: [res("A-J", A, J), res("B-J", B, J), res("J-E2", J, E2)],
+      bannedTurns: [], entries: ["A", "B"], exits: ["E2"],
+    };
+    const d = estimateDemand(net, { hour: 18 });
+    expect(total(d)).toBeCloseTo(180, 6);
+    expect(total(rowsFrom(d, "A"))).toBeCloseTo(90, 6);
+  });
+
+  it("copes with a same-name exit that observed traffic has filled, sending the rest where there is room", () => {
+    // X1 is observed (3375) and fills M (budget 2800). R is a residential street also called Expressway,
+    // so it asks M for no through trips; it and X1's other trips go to Z.
+    const R = far("R", 1.318, 103.765);
+    const net: Network = {
+      nodes: [X1, R, J, M, Z],
+      links: [
+        motorway("X1-J", X1, J, 2), motorway("J-M", J, M, 2),
+        road("R-J", R, J, { name: "Expressway", roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 }),
+        road("J-Z", J, Z, { roadType: "residential", lanes: 10, capacityPerLaneVph: 1200 }),
+      ],
+      bannedTurns: [], entries: ["R", "X1"], exits: ["M", "Z"],
+    };
+    const d = estimateDemand(net, { hour: 18, speedsKmh: { "X1-J": 45 } });
+    for (const r of d) expect(Number.isFinite(r.vph), `${r.from} -> ${r.to}`).toBe(true);
+    expect(total(rowsFrom(d, "X1"))).toBeCloseTo(3375, 6);
+    expect(rowsFrom(d, "R")).toEqual([{ from: "R", to: "Z", vph: 180 }]);
+  });
+
+  it("sends trips to reachable exits by the room they have left, and none to an exit nobody reaches", () => {
     // C reaches only P; F reaches P and Q; U is a big exit nobody can reach. P takes two residential
-    // roads (budget 360), Q one (180). The 360 trips split 240 : 120 between P and Q, so C's 180 go to P
-    // and F sends 60 to P and 120 to Q.
+    // roads (budget 360), Q one (180). C's 180 go to P; F's 180 split by room, 360 : 180.
     const C = far("C", 1.312, 103.761); const F = far("F", 1.318, 103.761); const P = far("P", 1.312, 103.769);
     const Q = far("Q", 1.318, 103.769); const V = far("V", 1.319, 103.762); const U = far("U", 1.319, 103.768);
     const res = (id: string, a: RoadNode, b: RoadNode) => road(id, a, b, { roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 });
@@ -281,8 +326,8 @@ describe("estimateDemand exit budgets", () => {
     const d = estimateDemand(net, { hour: 18 });
     const vph = (from: string, to: string) => d.find((r) => r.from === from && r.to === to)?.vph ?? 0;
     expect(vph("C", "P")).toBeCloseTo(180, 6);
-    expect(vph("F", "P")).toBeCloseTo(60, 1);
-    expect(vph("F", "Q")).toBeCloseTo(120, 1);
+    expect(vph("F", "P")).toBeCloseTo(120, 6);
+    expect(vph("F", "Q")).toBeCloseTo(60, 6);
     expect(d.some((r) => r.to === "U")).toBe(false);
   });
 });
