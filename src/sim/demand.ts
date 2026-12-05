@@ -64,10 +64,13 @@ function sameRoad(net: Network, entry: RoadNode, exit: RoadNode, entryLinks: Lin
 const typicalShare = (l: Link) => PEAK_SHARE[baseType(l)] ?? DEFAULT_PEAK_SHARE;
 
 /**
- * Trips per hour from each entry to each exit, before calibration. Part of each entry's traffic carries on
- * along the same road; the rest goes to the other exits in proportion to what each exit road typically
- * carries, less the through traffic already headed there. So an expressway exit, already full of
- * expressway traffic, does not draw every side street's trips.
+ * Trips per hour from each entry to each exit, before calibration.
+ *
+ * Each exit has a budget: what its road typically carries. Part of each entry's traffic carries on along
+ * the same road (the through share); the rest goes to the exits it can reach, balanced (Furness) against
+ * what is left of their budgets, within each group of entries and exits that can reach each other.
+ * Typical (unobserved) flows never exceed the budgets of the exits they can reach; a flow from an observed
+ * speed is always sent in full, by typical exit flow when no budget is left for it.
  */
 export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, number>; hour: number }): Demand {
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));
@@ -76,17 +79,8 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
   const exits = net.exits.map((id) => ({ node: nodes.get(id)!, links: into(id) })).filter((x) => x.node);
   const typical = new Map(exits.map((x) => [x.node.id, x.links.reduce((s, l) => s + laneCapacity(l) * typicalShare(l), 0)]));
 
-  type Plan = { id: NodeId; rest: number; targets: (typeof exits)[number][]; observed: boolean };
-  const plans: Plan[] = [];
-  const trips = new Map<string, Demand[number]>();
-  const add = (from: NodeId, to: NodeId, vph: number) => {
-    const key = `${from}>${to}`;
-    const row = trips.get(key) ?? { from, to, vph: 0 };
-    row.vph += vph;
-    trips.set(key, row);
-  };
-  const throughInto = new Map<NodeId, number>();
-
+  type Row = { id: NodeId; flow: number; observed: boolean; targets: NodeId[]; through: Map<NodeId, number>; rest: number };
+  const rows: Row[] = [];
   for (const id of net.entries) {
     const entry = nodes.get(id);
     if (!entry) continue;
@@ -99,42 +93,92 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
     const through = targets.filter((x) => x.links.some((l) => l.name && names.has(l.name)));
     const throughWeight = through.reduce((s, x) => s + typical.get(x.node.id)!, 0);
     const share = throughWeight > 0 ? Math.max(0, ...links.map((l) => THROUGH_SHARE[baseType(l)] ?? 0)) : 0;
-    for (const x of through) {
-      const v = (flow * share * typical.get(x.node.id)!) / throughWeight;
-      add(id, x.node.id, v);
-      throughInto.set(x.node.id, (throughInto.get(x.node.id) ?? 0) + v);
-    }
-    const observed = links.some((l) => opts.speedsKmh?.[l.id] !== undefined);
-    plans.push({ id, rest: flow * (1 - share), targets, observed });
+    rows.push({
+      id,
+      flow,
+      observed: links.some((l) => opts.speedsKmh?.[l.id] !== undefined),
+      targets: targets.map((x) => x.node.id),
+      through: new Map(through.map((x) => [x.node.id, (flow * share * typical.get(x.node.id)!) / throughWeight])),
+      rest: flow * (1 - share),
+    });
   }
 
-  // The rest: each entry's trips over the exits it can reach, balanced (Furness) so each exit's total
-  // matches its residual typical flow, scaled to the trips there are.
-  const residual = new Map(exits.map((x) => [x.node.id, Math.max(0, typical.get(x.node.id)! - (throughInto.get(x.node.id) ?? 0))]));
-  // An entry whose road only leads to a few small exits cannot send more than those exits typically take.
-  // Only for a typical flow; an observed one stands.
-  for (const p of plans) {
-    if (!p.observed) p.rest = Math.min(p.rest, p.targets.reduce((s, x) => s + residual.get(x.node.id)!, 0));
+  // Through traffic first. Observed through traffic is taken as it is; typical through traffic shares what
+  // is left of each exit's budget.
+  const left = new Map(typical);
+  for (const r of rows.filter((r) => r.observed)) {
+    for (const [to, v] of r.through) left.set(to, left.get(to)! - v);
   }
-  const restTotal = plans.reduce((s, p) => s + p.rest, 0);
-  const residualTotal = [...residual.values()].reduce((s, v) => s + v, 0);
-  const target = (to: NodeId) => (residualTotal > 0 ? (residual.get(to)! * restTotal) / residualTotal : 1);
-  const factor = new Map(exits.map((x) => [x.node.id, 1]));
-  const rows = plans.filter((p) => p.rest > 0);
+  const asked = new Map<NodeId, number>();
+  for (const r of rows.filter((r) => !r.observed)) for (const [to, v] of r.through) asked.set(to, (asked.get(to) ?? 0) + v);
+  for (const r of rows.filter((r) => !r.observed)) {
+    for (const [to, v] of r.through) {
+      const fit = Math.min(1, Math.max(0, left.get(to)!) / asked.get(to)!);
+      r.through.set(to, v * fit);
+    }
+  }
+  for (const r of rows.filter((r) => !r.observed)) for (const [to, v] of r.through) left.set(to, left.get(to)! - v);
+  const residual = new Map([...left].map(([to, v]) => [to, Math.max(0, v)]));
+
+  const trips = new Map<string, Demand[number]>();
+  const add = (from: NodeId, to: NodeId, vph: number) => {
+    if (!(vph > 0)) return;
+    const key = `${from}>${to}`;
+    const row = trips.get(key) ?? { from, to, vph: 0 };
+    row.vph += vph;
+    trips.set(key, row);
+  };
+  for (const r of rows) for (const [to, v] of r.through) add(r.id, to, v);
+
+  // The rest. A typical flow is held to the budget left at the exits it can reach. An entry that can reach
+  // no exit with budget left sends an observed flow by typical exit flow, and a typical flow nowhere.
+  const balanced: Row[] = [];
+  for (const r of rows) {
+    const room = r.targets.reduce((s, to) => s + residual.get(to)!, 0);
+    if (!r.observed) r.rest = Math.min(r.rest, room);
+    if (r.rest <= 0) continue;
+    if (room > 0) {
+      balanced.push(r);
+    } else {
+      const sum = r.targets.reduce((s, to) => s + typical.get(to)!, 0);
+      for (const to of r.targets) add(r.id, to, sum > 0 ? (r.rest * typical.get(to)!) / sum : r.rest / r.targets.length);
+    }
+  }
+
+  // Group entries and exits that can reach each other, and scale each group's exit budgets to its trips.
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    const p = parent.get(k) ?? k;
+    if (p === k) return k;
+    const root = find(p);
+    parent.set(k, root);
+    return root;
+  };
+  const usable = (to: NodeId) => residual.get(to)! > 0;
+  for (const r of balanced) for (const to of r.targets) if (usable(to)) parent.set(find(`x:${to}`), find(`e:${r.id}`));
+  const groupRest = new Map<string, number>();
+  const groupBudget = new Map<string, number>();
+  for (const r of balanced) groupRest.set(find(`e:${r.id}`), (groupRest.get(find(`e:${r.id}`)) ?? 0) + r.rest);
+  const columns = new Set(balanced.flatMap((r) => r.targets.filter(usable)));
+  for (const to of columns) groupBudget.set(find(`x:${to}`), (groupBudget.get(find(`x:${to}`)) ?? 0) + residual.get(to)!);
+  const target = new Map([...columns].map((to) => {
+    const g = find(`x:${to}`);
+    return [to, (residual.get(to)! * groupRest.get(g)!) / groupBudget.get(g)!];
+  }));
+
+  const factor = new Map([...columns].map((to) => [to, 1]));
   let table: number[][] = [];
   for (let round = 0; round < FURNESS_ROUNDS; round++) {
-    table = rows.map(({ rest, targets }) => {
-      const w = targets.map((x) => target(x.node.id) * factor.get(x.node.id)!);
+    table = balanced.map((r) => {
+      const w = r.targets.map((to) => (usable(to) ? target.get(to)! * factor.get(to)! : 0));
       const sum = w.reduce((s, v) => s + v, 0);
-      return w.map((v) => (sum > 0 ? (rest * v) / sum : 0));
+      return w.map((v) => (r.rest * v) / sum);
     });
     const got = new Map<NodeId, number>();
-    rows.forEach((p, i) => p.targets.forEach((x, j) => got.set(x.node.id, (got.get(x.node.id) ?? 0) + table[i][j])));
-    for (const [to, g] of got) if (g > 0) factor.set(to, factor.get(to)! * (target(to) / g));
+    balanced.forEach((r, i) => r.targets.forEach((to, j) => got.set(to, (got.get(to) ?? 0) + table[i][j])));
+    for (const to of columns) if (got.get(to)! > 0) factor.set(to, factor.get(to)! * (target.get(to)! / got.get(to)!));
   }
-  rows.forEach((p, i) => p.targets.forEach((x, j) => {
-    if (table[i][j] > 0) add(p.id, x.node.id, table[i][j]);
-  }));
+  balanced.forEach((r, i) => r.targets.forEach((to, j) => add(r.id, to, table[i][j])));
   return [...trips.values()];
 }
 

@@ -58,7 +58,9 @@ describe("estimateDemand", () => {
       ["unclassified", 0.15], ["residential", 0.15], ["primary_link", 0.33], [undefined, 0.4],
     ];
     for (const [roadType, share] of shares) {
-      const net = { ...cross, links: cross.links.map((l) => (l.id === "W-J" ? { ...l, roadType } : l)) };
+      // Only W enters, and the exits are wide enough to take all of it.
+      const links = cross.links.map((l) => (l.id === "W-J" ? { ...l, roadType } : l.from === "J" ? { ...l, lanes: 10 } : l));
+      const net = { ...cross, links, entries: ["W"] };
       for (const [hour, factor] of [[7, 1], [8, 1], [9, 0.5], [12, 0.5], [17, 1], [19, 1], [20, 0.5]]) {
         expect(total(rowsFrom(estimateDemand(net, { hour }), "W")), `${roadType} at ${hour}`).toBeCloseTo(3600 * share * factor, 6);
       }
@@ -221,6 +223,67 @@ describe("speedsFromSegments", () => {
 
   it("averages several segments on one link", () => {
     expect(speedsFromSegments(cross, [along(1.315, 103.761, 103.762, 30), along(1.315, 103.762, 103.764, 50)])).toEqual({ "W-J": 40 });
+  });
+});
+
+describe("estimateDemand exit budgets", () => {
+  const far = (id: string, lat: number, lng: number) => node(id, lat, lng);
+  const X1 = far("X1", 1.312, 103.76); const X2 = far("X2", 1.318, 103.76); const M = far("M", 1.315, 103.77);
+  const Y = far("Y", 1.311, 103.761); const Z = far("Z", 1.311, 103.769);
+  const motorway = (id: string, a: RoadNode, b: RoadNode, lanes: number) =>
+    road(id, a, b, { name: "Expressway", roadType: "motorway", lanes, capacityPerLaneVph: 2000 });
+
+  it("sends an observed entry's whole flow even when through traffic has used its exits' budgets", () => {
+    // X1 to M only; 45 of 60 km/h on 2 lanes is 3375 vph, more than M's 2800 budget. Y to Z is unrelated
+    // and has budget to spare.
+    const net: Network = {
+      nodes: [X1, J, M, Y, Z],
+      links: [motorway("X1-J", X1, J, 2), motorway("J-M", J, M, 2), road("Y-Z", Y, Z, { roadType: "residential", lanes: 4, capacityPerLaneVph: 1200 })],
+      bannedTurns: [], entries: ["X1", "Y"], exits: ["M", "Z"],
+    };
+    const d = estimateDemand(net, { hour: 18, speedsKmh: { "X1-J": 45 } });
+    expect(total(rowsFrom(d, "X1"))).toBeCloseTo(3375, 6);
+  });
+
+  it("holds typical through traffic from converging entries to the exit's budget", () => {
+    // Two 1-lane expressway entries (1400 each) merge into one 1-lane exit that typically takes 1400.
+    const net: Network = {
+      nodes: [X1, X2, J, M],
+      links: [motorway("X1-J", X1, J, 1), motorway("X2-J", X2, J, 1), motorway("J-M", J, M, 1)],
+      bannedTurns: [], entries: ["X1", "X2"], exits: ["M"],
+    };
+    const d = estimateDemand(net, { hour: 18 });
+    expect(total(d)).toBeCloseTo(1400, 6);
+    expect(total(rowsFrom(d, "X1"))).toBeCloseTo(700, 6);
+  });
+
+  it("holds a wide entry to a narrower exit of the same road", () => {
+    const net: Network = {
+      nodes: [X1, J, M],
+      links: [motorway("X1-J", X1, J, 2), motorway("J-M", J, M, 1)],
+      bannedTurns: [], entries: ["X1"], exits: ["M"],
+    };
+    expect(total(estimateDemand(net, { hour: 18 }))).toBeCloseTo(1400, 6);
+  });
+
+  it("balances only over exits some entry can reach, keeping a constrained entry's trips", () => {
+    // C reaches only P; F reaches P and Q; U is a big exit nobody can reach. P takes two residential
+    // roads (budget 360), Q one (180). The 360 trips split 240 : 120 between P and Q, so C's 180 go to P
+    // and F sends 60 to P and 120 to Q.
+    const C = far("C", 1.312, 103.761); const F = far("F", 1.318, 103.761); const P = far("P", 1.312, 103.769);
+    const Q = far("Q", 1.318, 103.769); const V = far("V", 1.319, 103.762); const U = far("U", 1.319, 103.768);
+    const res = (id: string, a: RoadNode, b: RoadNode) => road(id, a, b, { roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 });
+    const net: Network = {
+      nodes: [C, F, J, P, Q, V, U],
+      links: [res("C-P", C, P), res("F-J", F, J), res("J-P", J, P), res("J-Q", J, Q), motorway("V-U", V, U, 4)],
+      bannedTurns: [], entries: ["C", "F"], exits: ["P", "Q", "U"],
+    };
+    const d = estimateDemand(net, { hour: 18 });
+    const vph = (from: string, to: string) => d.find((r) => r.from === from && r.to === to)?.vph ?? 0;
+    expect(vph("C", "P")).toBeCloseTo(180, 6);
+    expect(vph("F", "P")).toBeCloseTo(60, 1);
+    expect(vph("F", "Q")).toBeCloseTo(120, 1);
+    expect(d.some((r) => r.to === "U")).toBe(false);
   });
 });
 
