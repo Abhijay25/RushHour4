@@ -9,11 +9,12 @@ type Props = {
   onDelete: () => void;
 };
 
-type Mode = "idle" | "recording" | "denied" | "unsupported";
+type Mode = "idle" | "starting" | "recording" | "denied" | "unsupported";
 
 export function VoiceRow({ note, onSaved, onDelete }: Props) {
   const [mode, setMode] = useState<Mode>("idle");
   const [sec, setSec] = useState(0);
+  const [failed, setFailed] = useState(false);
   const recorder = useRef<VoiceRecorder | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
@@ -26,6 +27,8 @@ export function VoiceRow({ note, onSaved, onDelete }: Props) {
   );
 
   const start = async () => {
+    // One recorder at a time: a second tap while the mic prompt is open would leave the first stream on.
+    if (recorder.current) return;
     const r = createVoiceRecorder({
       maxSec: LIMITS.maxVoiceSec,
       onTick: setSec,
@@ -34,13 +37,22 @@ export function VoiceRow({ note, onSaved, onDelete }: Props) {
         setMode("idle");
         onSaved(n);
       },
+      onError: () => {
+        if (recorder.current !== r) return;
+        recorder.current = null;
+        setMode("idle");
+        setFailed(true);
+      },
     });
     recorder.current = r;
     setSec(0);
+    setFailed(false);
+    setMode("starting");
     try {
       await r.start();
       if (recorder.current === r) setMode("recording");
     } catch (e) {
+      if (recorder.current !== r) return;
       recorder.current = null;
       setMode((e as Error).name === "PermissionDenied" ? "denied" : "unsupported");
     }
@@ -54,7 +66,7 @@ export function VoiceRow({ note, onSaved, onDelete }: Props) {
     try {
       onSaved(await r.stop());
     } catch {
-      // Nothing was saved; the row is back to idle so the user can try again.
+      setFailed(true);
     }
   };
 
@@ -116,14 +128,23 @@ export function VoiceRow({ note, onSaved, onDelete }: Props) {
   }
 
   return (
-    <div className="voice">
-      <button type="button" className="round" aria-label="Record a voice note" onClick={start}>
-        &#127908;
-      </button>
-      <div className="grow">
-        <b>Or say it</b>
-        <div className="hint">Up to 2 minutes</div>
+    <>
+      <div className="voice">
+        <button
+          type="button"
+          className="round"
+          aria-label="Record a voice note"
+          aria-disabled={mode === "starting"}
+          onClick={() => mode !== "starting" && void start()}
+        >
+          &#127908;
+        </button>
+        <div className="grow">
+          <b>Or say it</b>
+          <div className="hint">Up to 2 minutes</div>
+        </div>
       </div>
-    </div>
+      {failed && <div className="hint err">The recording stopped. Try again, or type your note.</div>}
+    </>
   );
 }
