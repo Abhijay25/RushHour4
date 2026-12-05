@@ -173,6 +173,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
           case "ready":
             return diagnosing ? (
               <DiagnosisScreen
+                key={state.uploadId}
                 uploadId={state.uploadId}
                 videoSrc={media.src}
                 poster={media.poster}

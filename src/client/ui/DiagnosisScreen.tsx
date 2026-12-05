@@ -21,17 +21,29 @@ function reduce(s: State, e: Event): State {
   }
 }
 
-/** A light shape check, so a bad answer shows the error screen instead of crashing. */
-function isDiagnosis(v: unknown): v is Diagnosis {
-  const d = v as Diagnosis;
-  return (
-    typeof d === "object" && d !== null &&
-    typeof d.summary === "string" &&
-    Array.isArray(d.causes) && d.causes.every((c) => typeof c?.title === "string" && Array.isArray(c.evidence)) &&
-    Array.isArray(d.turnCounts) &&
-    (d.signal === null || typeof d.signal === "object") &&
-    ["low", "medium", "high"].includes(d.confidence)
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isNum = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const isText = (v: unknown) => typeof v === "string";
+
+/** Checks every field the screen renders, so a bad answer shows the error screen instead of crashing. */
+export function isDiagnosis(v: unknown): v is Diagnosis {
+  if (!isObj(v) || !isText(v.summary) || !Array.isArray(v.causes) || !Array.isArray(v.turnCounts)) return false;
+  const causesOk = v.causes.every(
+    (c) =>
+      isObj(c) && isText(c.title) && isText(c.explanation) && Array.isArray(c.evidence) &&
+      c.evidence.every((e) => isObj(e) && isNum(e.atSec) && isText(e.what)),
   );
+  const countsOk = v.turnCounts.every(
+    (r) => isObj(r) && isText(r.approach) && isNum(r.left) && isNum(r.straight) && isNum(r.right) && isNum(r.perMinutes),
+  );
+  const s = v.signal;
+  const signalOk =
+    s === null ||
+    (isObj(s) &&
+      (s.cycleSec === undefined || isNum(s.cycleSec)) &&
+      (s.greenSec === undefined || (isObj(s.greenSec) && Object.values(s.greenSec).every(isNum))));
+  return causesOk && countsOk && signalOk && ["low", "medium", "high"].includes(v.confidence as string);
 }
 
 class NotRetryable extends Error {}
@@ -66,7 +78,9 @@ export function DiagnosisScreen({ uploadId, videoSrc, poster, startSec, clip, on
     if (attempt < 0) return;
     const controller = new AbortController();
     fetchDiagnosis(uploadId, controller.signal).then(
-      (diagnosis) => dispatch({ type: "loaded", diagnosis }),
+      (diagnosis) => {
+        if (!controller.signal.aborted) dispatch({ type: "loaded", diagnosis });
+      },
       (err) => {
         if (!controller.signal.aborted) dispatch({ type: "failed", retryable: !(err instanceof NotRetryable) });
       },

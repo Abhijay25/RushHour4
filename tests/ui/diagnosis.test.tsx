@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App";
-import { DiagnosisScreen } from "../../src/client/ui/DiagnosisScreen";
+import { DiagnosisScreen, isDiagnosis } from "../../src/client/ui/DiagnosisScreen";
 import type { Diagnosis } from "../../src/shared/types";
 
 const video = { fileName: "jam.mp4", mimeType: "video/mp4", sizeBytes: 180 * 1024 ** 2 };
@@ -29,14 +29,14 @@ const diagnosis: Diagnosis = {
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
-/** fetch that stays pending until the test answers it. */
-function pendingFetch() {
+/** fetch that stays pending until the test answers it, even after an abort unless rejectOnAbort is set. */
+function pendingFetch({ rejectOnAbort = true } = {}) {
   const calls: { url: string; signal?: AbortSignal; reply: (status: number, body: unknown) => Promise<void> }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn((url: string, init?: RequestInit) => {
       return new Promise<Response>((resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        if (rejectOnAbort) init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
         calls.push({
           url,
           signal: init?.signal ?? undefined,
@@ -91,6 +91,45 @@ describe("ready screen", () => {
     expect(title()).toBe("Looks good");
     await calls[0].reply(200, diagnosis);
     expect(title()).toBe("Looks good");
+  });
+});
+
+describe("late answers", () => {
+  it("an answer that still arrives after Cancel does not reach a reopened screen", async () => {
+    const calls = pendingFetch({ rejectOnAbort: false });
+    render(<App initial={{ status: "ready", uploadId: "u1", check, ...draft }} />);
+    click("See why it jams");
+    click("Cancel");
+    click("See why it jams");
+    expect(calls).toHaveLength(2);
+    await calls[0].reply(200, { ...diagnosis, summary: "stale" });
+    expect(screen.queryByText("stale")).toBeNull();
+    expect(screen.getByText("Gemini is watching the clip...")).toBeTruthy();
+    await calls[1].reply(200, diagnosis);
+    expect(screen.getByText(diagnosis.summary)).toBeTruthy();
+  });
+
+  it("an answer that still arrives after the screen closes changes nothing", async () => {
+    const calls = pendingFetch({ rejectOnAbort: false });
+    const { unmount } = renderScreen();
+    unmount();
+    await calls[0].reply(200, diagnosis);
+    expect(screen.queryByText(diagnosis.summary)).toBeNull();
+  });
+});
+
+describe("isDiagnosis", () => {
+  it("accepts a full diagnosis", () => {
+    expect(isDiagnosis(diagnosis)).toBe(true);
+  });
+
+  it.each([
+    ["null evidence", { ...diagnosis, causes: [{ ...diagnosis.causes[0], evidence: [null] }] }],
+    ["null count row", { ...diagnosis, turnCounts: [null] }],
+    ["count as text", { ...diagnosis, turnCounts: [{ ...diagnosis.turnCounts[0], left: "12" }] }],
+    ["green time as text", { ...diagnosis, signal: { greenSec: { a: "40" } } }],
+  ])("rejects %s", (_name, value) => {
+    expect(isDiagnosis(value)).toBe(false);
   });
 });
 
@@ -154,6 +193,13 @@ describe("diagnosis screen", () => {
     expect(calls).toHaveLength(2);
     await calls[1].reply(200, diagnosis);
     expect(screen.getByText(diagnosis.summary)).toBeTruthy();
+  });
+
+  it("shows an error, not a crash, for null evidence in a 200 answer", async () => {
+    const calls = pendingFetch();
+    renderScreen();
+    await calls[0].reply(200, { ...diagnosis, causes: [{ ...diagnosis.causes[0], evidence: [null] }] });
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("treats a malformed answer as a retryable error", async () => {
