@@ -46,6 +46,21 @@ describe("fake storage JSON", () => {
     expect(await storage.readJson("uploads/a/diagnosis-k.json")).toEqual({ n: 1 });
   });
 
+  it("a writer that loses the create always reads the winner's complete JSON", async () => {
+    const big = (n: number) => ({ n, pad: "x".repeat(64 * 1024) });
+    for (let i = 0; i < 50; i++) {
+      const path = `uploads/race/diagnosis-${i}.json`;
+      const results = await Promise.all([1, 2, 3].map(async (n) => {
+        const won = await storage.createJson(path, big(n));
+        return { won, read: await storage.readJson<{ n: number }>(path) };
+      }));
+      expect(results.filter((r) => r.won)).toHaveLength(1);
+      const winner = results.find((r) => r.won)!.read!.n;
+      expect(results.every((r) => r.read?.n === winner)).toBe(true);
+    }
+    expect((await storage.list("uploads/race/")).every((p) => !p.endsWith(".tmp"))).toBe(true);
+  });
+
   it("refuses paths that leave its folder", async () => {
     await expect(storage.writeJson("../escape.json", {})).rejects.toThrow();
   });

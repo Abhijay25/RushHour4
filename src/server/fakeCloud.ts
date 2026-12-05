@@ -1,6 +1,6 @@
 // Local stand-ins for Cloud Storage and Gemini, so the app runs end to end with FAKE_CLOUD=1.
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, link, mkdir, readdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import fastifyStatic from "@fastify/static";
 import type { FastifyInstance } from "fastify";
@@ -56,12 +56,17 @@ export function createFakeStorage(dir: string): FakeStorage {
     async createJson(path, data) {
       const full = fileFor(path);
       await mkdir(dirname(full), { recursive: true });
+      // Write in full first, then link into place, so a reader never sees a half-written file.
+      const tmp = `${full}.${randomUUID()}.tmp`;
+      await writeFile(tmp, JSON.stringify(data));
       try {
-        await writeFile(full, JSON.stringify(data), { flag: "wx" });
+        await link(tmp, full);
         return true;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
         throw err;
+      } finally {
+        await unlink(tmp).catch(() => {});
       }
     },
     async list(prefix) {
