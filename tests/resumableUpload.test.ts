@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { uploadResumable, CHUNK_BYTES } from "../src/client/resumableUpload";
+import { uploadResumable, CHUNK_BYTES, RetriesExhaustedError } from "../src/client/resumableUpload";
 
 // A fake Cloud Storage resumable session: accepts chunks, answers status queries.
 function fakeSession(opts: { failOnCall?: number[] } = {}) {
@@ -92,5 +92,58 @@ describe("resumable upload", () => {
         signal: ac.signal,
       }),
     ).rejects.toThrow(/abort/i);
+  });
+});
+
+describe("resumable upload, server trouble", () => {
+  const run = (fetchFn: unknown, file: Blob, onRetry = vi.fn()) =>
+    uploadResumable({
+      url: "https://upload",
+      file,
+      onProgress: () => {},
+      onRetry,
+      fetchFn: fetchFn as typeof fetch,
+      sleep: async () => {},
+    });
+
+  for (const status of [429, 500, 502, 503, 504]) {
+    it(`treats a ${status} on a chunk as transient: backs off, asks where it stopped, then resumes`, async () => {
+      const session = fakeSession();
+      let failed = false;
+      const fetchFn = vi.fn(async (url: string, init: RequestInit) => {
+        const range = (init.headers as Record<string, string>)["Content-Range"];
+        if (!failed && range.startsWith(`bytes ${CHUNK_BYTES}-`)) {
+          failed = true;
+          return new Response(null, { status });
+        }
+        return session.fetchFn(url, init);
+      });
+      const onRetry = vi.fn();
+      await run(fetchFn, blob(CHUNK_BYTES * 2), onRetry);
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      expect(session.calls).toContain(`bytes */${CHUNK_BYTES * 2}`);
+      expect(session.received).toBe(CHUNK_BYTES * 2);
+    });
+  }
+
+  it("gives up after three 503s in a row", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 503 }));
+    const onRetry = vi.fn();
+    await expect(run(fetchFn, blob(10), onRetry)).rejects.toBeInstanceOf(RetriesExhaustedError);
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a 403", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 403 }));
+    const onRetry = vi.fn();
+    await expect(run(fetchFn, blob(10), onRetry)).rejects.toThrow();
+    expect(onRetry).not.toHaveBeenCalled();
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not loop forever when 308 responses carry no Range header", async () => {
+    const fetchFn = vi.fn(async () => new Response(null, { status: 308 }));
+    await expect(run(fetchFn, blob(CHUNK_BYTES * 2), vi.fn())).rejects.toBeInstanceOf(RetriesExhaustedError);
+    expect(fetchFn.mock.calls.length).toBeLessThan(10);
   });
 });

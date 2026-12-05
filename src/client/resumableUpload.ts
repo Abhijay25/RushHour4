@@ -18,10 +18,23 @@ type Options = {
 
 const defaultSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Statuses Cloud Storage asks clients to retry with backoff. */
+const TRANSIENT_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+/** Thrown after MAX_FAILURES network drops or transient server errors in a row. */
+export class RetriesExhaustedError extends Error {}
+
+/** A failure worth retrying that did not come from fetch itself. */
+class TransientError extends Error {}
+
 /** Next byte the server expects, from a 308 response's Range header ("bytes=0-1234"). */
 function nextOffset(res: Response): number {
   const range = res.headers.get("Range");
   return range ? Number(range.split("-")[1]) + 1 : 0;
+}
+
+function failIfTransient(res: Response) {
+  if (TRANSIENT_STATUSES.has(res.status)) throw new TransientError(`Upload server busy (${res.status})`);
 }
 
 export async function uploadResumable(o: Options): Promise<void> {
@@ -45,6 +58,7 @@ export async function uploadResumable(o: Options): Promise<void> {
           o.onProgress(100);
           return;
         }
+        failIfTransient(res);
         if (res.status !== 308) throw new Error(`Upload status check failed (${res.status})`);
         offset = nextOffset(res);
         needStatus = false;
@@ -57,20 +71,24 @@ export async function uploadResumable(o: Options): Promise<void> {
         body: o.file.slice(offset, end),
         signal: o.signal,
       });
-      failures = 0;
       if (res.ok) {
         o.onProgress(100);
         return;
       }
+      failIfTransient(res);
       if (res.status !== 308) throw new Error(`Upload failed (${res.status})`);
-      offset = nextOffset(res);
+      const next = nextOffset(res);
+      // No progress, for example when CORS hides the Range header: count it so it can't repeat forever.
+      if (next <= offset) throw new TransientError("Upload made no progress");
+      offset = next;
+      failures = 0;
       o.onProgress(Math.floor((offset / total) * 100));
     } catch (err) {
       if (o.signal?.aborted || (err as Error).name === "AbortError") throw err;
-      // Only network errors (TypeError from fetch) are worth retrying.
-      if (!(err instanceof TypeError)) throw err;
+      // Network errors (TypeError from fetch) and transient server errors are worth retrying.
+      if (!(err instanceof TypeError || err instanceof TransientError)) throw err;
       failures++;
-      if (failures >= MAX_FAILURES) throw new Error("The upload keeps failing. Check your connection and try again.");
+      if (failures >= MAX_FAILURES) throw new RetriesExhaustedError("The upload keeps failing. Check your connection and try again.");
       o.onRetry(failures);
       await sleep(1000 * 2 ** (failures - 1));
       needStatus = true;
