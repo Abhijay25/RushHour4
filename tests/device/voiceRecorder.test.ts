@@ -257,3 +257,49 @@ describe("voice recorder", () => {
     expect((await rec.stop()).blob.size).toBe(100);
   });
 });
+
+describe("voice recorder failing on its own", () => {
+  const makeWithErrors = (maxSec = 120) => {
+    const errors: Error[] = [];
+    const autoStops: VoiceNote[] = [];
+    const rec = createVoiceRecorder({
+      maxSec,
+      onTick: () => {},
+      onAutoStop: (n) => autoStops.push(n),
+      onError: (e) => errors.push(e),
+    });
+    return { rec, errors, autoStops };
+  };
+
+  it("reports a recorder error through onError", async () => {
+    const { rec, errors } = makeWithErrors();
+    await rec.start();
+    recorders[0].onerror?.();
+    expect(errors).toHaveLength(1);
+    expect(stream.tracks[0].stopped).toBe(true);
+  });
+
+  it("reports an automatic stop with no data through onError", async () => {
+    knobs.dataSize = 0;
+    const { rec, errors, autoStops } = makeWithErrors(2);
+    await rec.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(errors).toHaveLength(1);
+    expect(autoStops).toHaveLength(0);
+  });
+
+  it("does not call onError when a stop() caller gets the failure", async () => {
+    knobs.dataSize = 0;
+    const { rec, errors } = makeWithErrors();
+    await rec.start();
+    await expect(rec.stop()).rejects.toThrow();
+    expect(errors).toHaveLength(0);
+  });
+
+  it("does not call onError after cancel", async () => {
+    const { rec, errors } = makeWithErrors();
+    await rec.start();
+    rec.cancel();
+    expect(errors).toHaveLength(0);
+  });
+});

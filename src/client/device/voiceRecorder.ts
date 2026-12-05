@@ -21,6 +21,8 @@ export function createVoiceRecorder(opts: {
   maxSec: number;
   onTick: (sec: number) => void;
   onAutoStop: (note: VoiceNote) => void;
+  /** The recording ended by itself without a note (recorder error, or nothing recorded) and no stop() call is waiting. */
+  onError?: (err: Error) => void;
 }): VoiceRecorder {
   let stream: MediaStream | undefined;
   let recorder: MediaRecorder | undefined;
@@ -48,6 +50,12 @@ export function createVoiceRecorder(opts: {
     chunks = [];
   }
 
+  /** Hands a terminal failure to the stop() caller if there is one, otherwise to onError. */
+  function fail(err: Error) {
+    if (pendingStop) settleStop(err);
+    else opts.onError?.(err);
+  }
+
   function settleStop(result: VoiceNote | Error) {
     const waiting = pendingStop;
     pendingStop = undefined;
@@ -64,7 +72,7 @@ export function createVoiceRecorder(opts: {
     const asked = pendingStop !== undefined;
     release();
     if (blob.size === 0) {
-      settleStop(new Error("Nothing was recorded."));
+      fail(new Error("Nothing was recorded."));
       return;
     }
     const note = { blob, mimeType, durationSec };
@@ -106,7 +114,7 @@ export function createVoiceRecorder(opts: {
       rec.onstop = () => onRecorderStop(rec);
       rec.onerror = () => {
         release();
-        settleStop(new Error("Recording failed."));
+        fail(new Error("Recording failed."));
       };
       rec.start();
     } catch (err) {
