@@ -20,6 +20,7 @@ export function PlaceField({ value, located, onType, onPick }: {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const request = useRef<AbortController>(undefined);
   const latest = useRef(0);
+  const locating = useRef(0);
   const mounted = useRef(true);
 
   const cancelSearch = () => {
@@ -41,15 +42,26 @@ export function PlaceField({ value, located, onType, onPick }: {
     setActive(-1);
   };
 
+  /** Closes the list and drops any search still waiting, so a late answer can't reopen it. */
+  const dismiss = () => {
+    cancelSearch();
+    close();
+  };
+
+  /** A location still being found must not overwrite what the commuter types or picks meanwhile. */
+  const stopLocating = () => {
+    locating.current++;
+    setFinding(false);
+  };
+
   const type = (text: string) => {
     onType(text);
     setLocateError(null);
-    cancelSearch();
-    if (!shouldSearch(text)) {
-      setSuggestions([]);
-      close();
-      return;
-    }
+    stopLocating();
+    // Options for the old text must not stay pickable while the new search waits.
+    dismiss();
+    setSuggestions([]);
+    if (!shouldSearch(text)) return;
     const n = latest.current;
     timer.current = setTimeout(async () => {
       const controller = new AbortController();
@@ -68,13 +80,14 @@ export function PlaceField({ value, located, onType, onPick }: {
   };
 
   const pick = (p: Place) => {
-    cancelSearch();
-    close();
+    stopLocating();
+    dismiss();
     setLocateError(null);
     onPick(p);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") cancelSearch();
     if (!open) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -85,17 +98,17 @@ export function PlaceField({ value, located, onType, onPick }: {
       pick(suggestions[active]);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      close();
+      dismiss();
     }
   };
 
   const useMyLocation = async () => {
-    cancelSearch();
-    close();
+    dismiss();
     setLocateError(null);
     setFinding(true);
+    const run = ++locating.current;
     const r = await locate();
-    if (!mounted.current) return;
+    if (!mounted.current || run !== locating.current) return;
     setFinding(false);
     if (r.ok) onPick({ label: MY_LOCATION, postal: "", lat: r.lat, lng: r.lng });
     else setLocateError(LOCATE_MESSAGES[r.reason]);
@@ -122,7 +135,7 @@ export function PlaceField({ value, located, onType, onPick }: {
         enterKeyHint="next"
         onChange={(e) => type(e.currentTarget.value)}
         onKeyDown={onKeyDown}
-        onBlur={close}
+        onBlur={dismiss}
       />
       <ul className="place-suggestions" id={LIST_ID} role="listbox" aria-label="Suggested places" hidden={!open}>
         {open &&

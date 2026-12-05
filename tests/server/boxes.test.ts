@@ -267,6 +267,30 @@ describe("POST /api/boxes", () => {
     expect((await createBox(app, { bbox: BBOX, uploadIds: [] })).uploadIds).toEqual([]);
   });
 
+  it("skips a found report whose upload is rechecked somewhere else before the box loads it", async () => {
+    const { app, boxes, storage } = setup();
+    const id = "11111111-2222-3333-4444-555555555555";
+    const inside = { check: { ok: true, junctionType: "4-way", problems: [] }, startSec: 0, endSec: 60, place: "Clementi", lat: 1.314, lng: 103.764 };
+    const outside = { ...inside, place: "Tampines", lat: 1.35, lng: 103.94 };
+    const counts = (n: number) => [{ approach: "x", left: n, straight: n, right: n, perMinutes: 1 }];
+    for (const [c, n] of [[inside, 1], [outside, 99]] as const) {
+      storage.files.set(diagnosisPath(id, checkKey(c)), { summary: "s", causes: [], turnCounts: counts(n), signal: null, confidence: "low" });
+    }
+    storage.files.set(`uploads/${id}/check.json`, inside);
+    await saveReport(storage, id, checkKey(inside), inside, { summary: "s", causes: [], turnCounts: counts(1), signal: null, confidence: "low" });
+    // The recheck lands after the reports were found and before the box reads the check.
+    const read = storage.readJson;
+    let checkReads = 0;
+    storage.readJson = vi.fn(async (p: string) => {
+      if (p === `uploads/${id}/check.json` && ++checkReads === 2) storage.files.set(p, outside);
+      return read(p);
+    }) as typeof storage.readJson;
+
+    const body = await createBox(app);
+    expect(body.uploadIds).toEqual([]);
+    expect(boxes.estimateDemand).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uploads: [] }));
+  });
+
   it("leaves out uploadIds that have no check", async () => {
     const { app } = setup();
     const body = await createBox(app, { bbox: BBOX, uploadIds: ["11111111-2222-3333-4444-555555555555"] });

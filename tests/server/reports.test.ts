@@ -67,7 +67,7 @@ describe("saveReport", () => {
     const c = check();
     m.files.set(`uploads/${A}/check.json`, c);
     await saveReport(m.storage, A, checkKey(c), c, diagnosis("x"));
-    expect(m.files.has(reportPath(A))).toBe(false);
+    expect([...m.files.keys()].some((k) => k.startsWith("reports/"))).toBe(false);
   });
 
   it("saves nothing when the upload was checked again since (an older diagnosis finishing late)", async () => {
@@ -75,7 +75,33 @@ describe("saveReport", () => {
     const old = check(1.314, 103.764);
     m.files.set(`uploads/${A}/check.json`, { ...old, startSec: 60 });
     await saveReport(m.storage, A, checkKey(old), old, diagnosis("old"));
-    expect(m.files.has(reportPath(A))).toBe(false);
+    expect([...m.files.keys()].some((k) => k.startsWith("reports/"))).toBe(false);
+  });
+});
+
+describe("a late diagnosis for an older check", () => {
+  it("does not erase the newer check's report", async () => {
+    const m = memory();
+    const old = check(1.314, 103.764);
+    const newer = { ...check(1.315, 103.765), startSec: 60 };
+    m.files.set(`uploads/${A}/check.json`, old);
+    // The old run passes its "still the latest check" test, then stalls before writing.
+    let release: () => void = () => {};
+    const write = m.storage.writeJson;
+    m.storage.writeJson = vi.fn(async (p: string, d: unknown) => {
+      if (p === reportPath(A, checkKey(old))) await new Promise<void>((r) => (release = r));
+      return write(p, d);
+    });
+    const oldSave = saveReport(m.storage, A, checkKey(old), old, diagnosis("old"), new Date("2026-12-05T01:00:00Z"));
+    await vi.waitFor(() => expect(m.storage.writeJson).toHaveBeenCalled());
+
+    m.files.set(`uploads/${A}/check.json`, newer);
+    await saveReport(m.storage, A, checkKey(newer), newer, diagnosis("new"), new Date("2026-12-05T02:00:00Z"));
+    expect((await findReports(m.storage, CLEMENTI)).map((r) => r.summary)).toEqual(["new"]);
+
+    release();
+    await oldSave;
+    expect((await findReports(m.storage, CLEMENTI)).map((r) => r.summary)).toEqual(["new"]);
   });
 });
 

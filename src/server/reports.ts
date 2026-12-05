@@ -7,13 +7,14 @@ import type { BBox } from "../sim/changes";
 /** A diagnosed upload with a location, as planners see it. */
 export type Report = { uploadId: string; label: string; lat: number; lng: number; summary: string; createdAt: string };
 
-/** One small object per report, so finding reports lists only this prefix. key names the check it explains. */
-type StoredReport = Report & { key: string };
+/** One small object per check that has a report, so finding reports lists only this prefix. key names the check it explains. */
+export type StoredReport = Report & { key: string };
 
 export type Box = BBox;
 
 const REPORTS_PREFIX = "reports/";
-export const reportPath = (id: string) => `${REPORTS_PREFIX}${id}.json`;
+/** Keyed by check, so a late write for an older check never replaces the newer check's report. */
+export const reportPath = (id: string, key: string) => `${REPORTS_PREFIX}${id}/${key}.json`;
 const MAX_REPORTS = 200;
 
 export const inBox = (r: { lat: number; lng: number }, [west, south, east, north]: Box) =>
@@ -30,10 +31,7 @@ export function parseBbox(raw: unknown): Box | null {
   return [west, south, east, north];
 }
 
-/**
- * Saves the report for this check, if the check has a location and is still the upload's latest.
- * An older diagnosis finishing late must not replace the report of a newer check.
- */
+/** Saves the report for this check, if the check has a location and is still the upload's latest. */
 export async function saveReport(
   storage: Storage,
   id: string,
@@ -45,8 +43,7 @@ export async function saveReport(
   if (typeof check.lat !== "number" || typeof check.lng !== "number") return;
   const current = await storage.readJson<StoredCheck>(checkPath(id));
   if (!current || checkKey(current) !== key) return;
-  const existing = await storage.readJson<StoredReport>(reportPath(id));
-  if (existing?.key === key) return;
+  if (await storage.exists(reportPath(id, key))) return;
   const report: StoredReport = {
     uploadId: id,
     label: check.place ?? "",
@@ -56,11 +53,11 @@ export async function saveReport(
     createdAt: now.toISOString(),
     key,
   };
-  await storage.writeJson(reportPath(id), report);
+  await storage.writeJson(reportPath(id, key), report);
 }
 
-/** Reports inside the box whose check is still the upload's latest, newest first. */
-export async function findReports(storage: Storage, box: Box, limit = MAX_REPORTS): Promise<Report[]> {
+/** Reports inside the box whose check is still the upload's latest, newest first, with the key of that check. */
+export async function findReportEntries(storage: Storage, box: Box, limit = MAX_REPORTS): Promise<StoredReport[]> {
   const paths = await storage.list(REPORTS_PREFIX);
   const stored = await Promise.all(paths.filter((p) => p.endsWith(".json")).map((p) => storage.readJson<StoredReport>(p)));
   const candidates = stored.filter((r): r is StoredReport => !!r && typeof r.lat === "number" && typeof r.lng === "number" && inBox(r, box));
@@ -74,8 +71,11 @@ export async function findReports(storage: Storage, box: Box, limit = MAX_REPORT
   return current
     .filter((r): r is StoredReport => r !== null)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, limit)
-    .map(({ key: _key, ...report }) => report);
+    .slice(0, limit);
+}
+
+export async function findReports(storage: Storage, box: Box, limit = MAX_REPORTS): Promise<Report[]> {
+  return (await findReportEntries(storage, box, limit)).map(({ key: _key, ...report }) => report);
 }
 
 export function registerReports(app: FastifyInstance, storage: Storage) {

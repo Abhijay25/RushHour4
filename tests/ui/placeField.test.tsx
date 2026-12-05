@@ -151,18 +151,84 @@ describe("place suggestions", () => {
     typeText(`${MRT.label} exit B`);
     expect(screen.queryByText("Location added")).toBeNull();
   });
+});
 
-  it("doesn't show an answer that arrives after a pick", async () => {
+describe("late answers", () => {
+  it("clears the old options as soon as the text changes, so they can't be picked while the new search waits", async () => {
     let slow: (p: Place[]) => void = () => {};
     server({ clem: [MRT], clementi: new Promise((r) => (slow = r)) });
+    const onPick = vi.fn();
+    render(<Harness onPick={onPick} />);
+    typeText("clem");
+    await settle();
+    expect(options()).toEqual([MRT.label]);
+    typeText("clementi");
+    expect(options()).toEqual([]);
+    fireEvent.keyDown(input(), { key: "ArrowDown" });
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(onPick).not.toHaveBeenCalled();
+    await settle();
+    await act(async () => slow([MALL]));
+    expect(options()).toEqual([MALL.label]);
+  });
+
+  it.each([
+    ["blur", () => fireEvent.blur(input())],
+    ["Escape", () => fireEvent.keyDown(input(), { key: "Escape" })],
+  ])("a search still waiting when the list is closed by %s doesn't reopen it", async (_l, closeList) => {
+    let slow: (p: Place[]) => void = () => {};
+    server({ clem: new Promise((r) => (slow = r)) });
+    render(<Harness />);
+    typeText("clem");
+    await settle(100);
+    closeList();
+    await settle(500);
+    await act(async () => slow([MRT]));
+    expect(options()).toEqual([]);
+  });
+
+  it("a search already sent when the list is closed doesn't reopen it", async () => {
+    let slow: (p: Place[]) => void = () => {};
+    server({ clem: new Promise((r) => (slow = r)) });
     render(<Harness />);
     typeText("clem");
     await settle();
-    typeText("clementi");
+    fireEvent.keyDown(input(), { key: "Escape" });
+    await act(async () => slow([MRT]));
+    expect(options()).toEqual([]);
+  });
+
+  it("a location found after the commuter typed doesn't overwrite the typed place", async () => {
+    let found: (p: GeolocationPosition) => void = () => {};
+    geolocation((ok) => (found = ok));
+    const onPick = vi.fn();
+    server({});
+    render(<Harness onPick={onPick} />);
+    fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+    typeText("Clementi Ave 3");
+    expect((screen.getByRole("button", { name: "Use my location" }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => found(position(1.315, 103.765)));
+    expect(onPick).not.toHaveBeenCalled();
+    expect(input().value).toBe("Clementi Ave 3");
+    expect(screen.queryByText("Location added")).toBeNull();
+  });
+
+  it("a location found after the commuter picked a suggestion doesn't overwrite the pick", async () => {
+    let found: (p: GeolocationPosition) => void = () => {};
+    geolocation((ok) => (found = ok));
+    server({ clem: [MRT] });
+    const onPick = vi.fn();
+    render(<Harness onPick={onPick} />);
+    typeText("clem");
+    await settle();
+    fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
+    typeText("cleme");
+    server({ cleme: [MRT] });
     await settle();
     fireEvent.pointerDown(screen.getByText(MRT.label));
-    await act(async () => slow([MALL]));
-    expect(options()).toEqual([]);
+    await act(async () => found(position(1.33, 103.8)));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(input().value).toBe(MRT.label);
   });
 });
 

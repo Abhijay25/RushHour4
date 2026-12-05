@@ -8,7 +8,7 @@ import type { selectLink } from "../sim/whereItGoes";
 import type { Storage } from "./storage";
 import type { Diagnosis, TurnCount } from "../shared/types";
 import { checkKey, checkPath, diagnosisPath, type StoredCheck } from "./checks";
-import { findReports } from "./reports";
+import { findReportEntries } from "./reports";
 import type { BoxSummary, Dropped, RawChange, RawSuggestion, Suggester } from "./suggest";
 
 export type SpeedSegment = { lat1: number; lng1: number; lat2: number; lng2: number; speedKmh: number };
@@ -228,12 +228,17 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
 
     const uploads: UploadFinding[] = [];
     try {
-      // No uploadIds: use the commuters' reports inside the box, newest first.
-      const ids = (uploadIds as string[] | undefined) ?? (await findReports(storage, bbox, MAX_UPLOADS)).map((r) => r.uploadId);
-      for (const uploadId of ids) {
+      // No uploadIds: use the commuters' reports inside the box, newest first, each pinned to the check it was found by.
+      const picked: { uploadId: string; key?: string }[] =
+        (uploadIds as string[] | undefined)?.map((uploadId) => ({ uploadId })) ??
+        (await findReportEntries(storage, bbox, MAX_UPLOADS)).map((r) => ({ uploadId: r.uploadId, key: r.key }));
+      for (const { uploadId, key: foundKey } of picked) {
         const saved = await storage.readJson<StoredCheck & { check: UploadCheck }>(checkPath(uploadId));
         if (!saved) continue;
-        const diagnosis = await storage.readJson<Diagnosis>(diagnosisPath(uploadId, checkKey(saved)));
+        const key = checkKey(saved);
+        // Rechecked since it was found, possibly at a place outside the box.
+        if (foundKey !== undefined && key !== foundKey) continue;
+        const diagnosis = await storage.readJson<Diagnosis>(diagnosisPath(uploadId, key));
         uploads.push({
           uploadId,
           check: saved.check,

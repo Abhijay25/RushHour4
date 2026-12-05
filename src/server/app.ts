@@ -41,8 +41,11 @@ type UploadMeta = {
 const ID = /^[0-9a-f-]{36}$/;
 const metaPath = (id: string) => `uploads/${id}/meta.json`;
 
+/** Request logs leave out the query string, since place searches carry what the commuter typed. */
+export const requestForLog = (req: { method: string; url: string }) => ({ method: req.method, url: req.url.split("?")[0] });
+
 export function buildApp(deps: Deps) {
-  const app = Fastify({ logger: process.env.NODE_ENV === "production" });
+  const app = Fastify({ logger: process.env.NODE_ENV === "production" && { serializers: { req: requestForLog } } });
 
   app.get("/healthz", async () => ({ ok: true }));
 

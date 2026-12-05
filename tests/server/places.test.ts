@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildApp, type Deps } from "../../src/server/app";
+import { buildApp, requestForLog, type Deps } from "../../src/server/app";
 import { createFakePlaceSearch, createPlaceSearch, parseGivenPlace, titleCase, toPlaces, type PlaceSearch } from "../../src/server/places";
 
 const oneMap = (results: object[]) => ({ found: results.length, totalNumPages: 1, pageNum: 1, results });
@@ -159,5 +159,11 @@ describe("parseGivenPlace", () => {
     ["a list", [1.3, 103.76]],
   ])("rejects %s", (_l, raw) => {
     expect(parseGivenPlace(raw).ok).toBe(false);
+  });
+});
+
+describe("request logs", () => {
+  it("leave out the query string, so typed places stay out of the logs", () => {
+    expect(requestForLog({ method: "GET", url: "/api/places?q=blk%20431%20clementi" })).toEqual({ method: "GET", url: "/api/places" });
   });
 });
