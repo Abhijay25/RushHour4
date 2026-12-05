@@ -1,0 +1,29 @@
+{
+  "version": 0.6,
+  "generator": "hand-written test fixture",
+  "elements": [
+    { "type": "node", "id": 1, "lat": 1.315, "lon": 103.765, "tags": { "highway": "traffic_signals" } },
+    { "type": "node", "id": 13, "lat": 1.315, "lon": 103.7678, "tags": { "highway": "traffic_signals" } },
+    { "type": "way", "id": 101, "nodes": [10, 1, 13, 11], "tags": { "highway": "primary", "name": "Main Road", "lanes": "4", "maxspeed": "60" } },
+    { "type": "way", "id": 102, "nodes": [20, 1], "tags": { "highway": "tertiary", "name": "Cross Street", "lanes:forward": "2", "lanes:backward": "1" } },
+    { "type": "way", "id": 107, "nodes": [1, 21], "tags": { "highway": "tertiary", "name": "Cross Street", "lanes:forward": "2", "lanes:backward": "1" } },
+    { "type": "way", "id": 103, "nodes": [21, 30], "tags": { "highway": "residential", "name": "One Way Lane", "oneway": "yes" } },
+    { "type": "way", "id": 104, "nodes": [30, 10], "tags": { "highway": "unclassified", "name": "Back Lane", "oneway": "-1" } },
+    { "type": "way", "id": 105, "nodes": [11, 50], "tags": { "highway": "secondary", "name": "Edge Road" } },
+    { "type": "way", "id": 106, "nodes": [1, 60], "tags": { "highway": "footway" } },
+    { "type": "relation", "id": 201, "members": [
+      { "type": "way", "ref": 102, "role": "from" },
+      { "type": "node", "ref": 1, "role": "via" },
+      { "type": "way", "ref": 101, "role": "to" }
+    ], "tags": { "type": "restriction", "restriction": "no_right_turn" } },
+    { "type": "node", "id": 1, "lat": 1.315, "lon": 103.765 },
+    { "type": "node", "id": 10, "lat": 1.315, "lon": 103.762 },
+    { "type": "node", "id": 11, "lat": 1.315, "lon": 103.768 },
+    { "type": "node", "id": 13, "lat": 1.315, "lon": 103.7678 },
+    { "type": "node", "id": 20, "lat": 1.312, "lon": 103.765 },
+    { "type": "node", "id": 21, "lat": 1.318, "lon": 103.765 },
+    { "type": "node", "id": 30, "lat": 1.318, "lon": 103.762 },
+    { "type": "node", "id": 50, "lat": 1.315, "lon": 103.772 },
+    { "type": "node", "id": 60, "lat": 1.316, "lon": 103.766 }
+  ]
+}
