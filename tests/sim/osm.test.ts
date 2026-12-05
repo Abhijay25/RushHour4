@@ -79,8 +79,8 @@ describe("networkFromOverpass on the small fixture", () => {
     for (const l of net.links) {
       // Node 1: Main Road (primary) meets Cross Street (tertiary), two ranks apart.
       if (l.to === "1") expect(l.greenShare, l.id).toBeCloseTo(l.roadType === "primary" ? 0.6 : 0.3, 9);
-      // Node 11: Main Road (primary) meets Edge Road (secondary), one rank apart.
-      else if (l.to === "11") expect(l.greenShare, l.id).toBeCloseTo(l.roadType === "primary" ? 0.5 : 0.4, 9);
+      // Node 11: Main Road and Edge Road arrive head on, one phase, so the default.
+      else if (l.to === "11") expect(l.greenShare, l.id).toBe(0.45);
       else expect(l.greenShare, l.id).toBeUndefined();
     }
   });
@@ -97,6 +97,25 @@ describe("networkFromOverpass on the small fixture", () => {
     expect(share.primary).toBe(0.6);
     expect(share.secondary).toBeCloseTo(0.3, 9);
     expect(share.residential).toBeCloseTo(0.3, 9);
+  });
+
+  it("gives side roads that cannot share green a phase each, within one cycle", () => {
+    // Main road both ways; a secondary road from the south and a residential road from the south-west
+    // would cross each other, so three phases: main 2 parts, each side road 1 part, of 0.9.
+    const json: OverpassJson = { elements: [
+      { type: "node", id: 1, lat: 1.315, lon: 103.762 }, { type: "node", id: 2, lat: 1.315, lon: 103.765, tags: { highway: "traffic_signals" } },
+      { type: "node", id: 3, lat: 1.312, lon: 103.765 }, { type: "node", id: 4, lat: 1.313, lon: 103.763 },
+      { type: "node", id: 5, lat: 1.315, lon: 103.768 },
+      { type: "way", id: 9, nodes: [1, 2, 5], tags: { highway: "primary" } },
+      { type: "way", id: 10, nodes: [3, 2], tags: { highway: "secondary", oneway: "yes" } },
+      { type: "way", id: 11, nodes: [4, 2], tags: { highway: "residential", oneway: "yes" } },
+    ] };
+    const into = networkFromOverpass(json, box).links.filter((l) => l.to === "2");
+    const share = (type: string) => into.filter((l) => l.roadType === type).map((l) => l.greenShare);
+    expect(share("primary")).toHaveLength(2);
+    for (const v of share("primary")) expect(v).toBeCloseTo(0.45, 9);
+    expect(share("secondary")[0]).toBeCloseTo(0.225, 9);
+    expect(share("residential")[0]).toBeCloseTo(0.225, 9);
   });
 
   it("gives every approach 0.45 green where roads of one rank meet", () => {
