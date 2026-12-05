@@ -110,6 +110,27 @@ function pointAt(a: Point, b: Point, t: number, box: Box): Point {
   };
 }
 
+/** Green for the main road, and for a side road, by how many road ranks apart they are (1, or 2 and more). */
+const MAIN_GREEN_SHARE = [DEFAULT_GREEN_SHARE, 0.5, 0.6];
+const SIDE_GREEN_SHARE = [DEFAULT_GREEN_SHARE, 0.4, 0.3];
+const RANKS = ["residential", "unclassified", "tertiary", "secondary", "primary", "trunk", "motorway"];
+/** Higher for bigger roads; a slip road ranks with the road it serves. */
+const roadRank = (l: Link) => RANKS.indexOf((l.roadType ?? "").replace(/_link$/, ""));
+
+const TYPE_NAMES: Record<string, string> = {
+  motorway: "Unnamed expressway", trunk: "Unnamed major road", primary: "Unnamed main road",
+  secondary: "Unnamed secondary road", tertiary: "Unnamed minor road", unclassified: "Unnamed minor road",
+  residential: "Unnamed residential road",
+};
+
+/** The road's name, or a readable one from its type when OSM has none; null when neither is known. */
+export function linkDisplayName(link: Link): string | null {
+  if (link.name) return link.name;
+  if (!link.roadType) return null;
+  if (link.roadType.endsWith("_link")) return "Slip road";
+  return TYPE_NAMES[link.roadType] ?? null;
+}
+
 /** Compass bearing in degrees from a to b, 0 = north, 90 = east. */
 export function bearingDeg(a: Point, b: Point): number {
   const rad = Math.PI / 180;
@@ -304,7 +325,7 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
       if (lengthM === 0) continue;
       for (const p of [a, b]) if (!nodes.has(p.id)) nodes.set(p.id, { id: p.id, lat: p.lat, lng: p.lng });
       const geometry = part.map((p) => [p.lng, p.lat] as [number, number]);
-      const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
+      const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, roadType: way.tags.highway, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
       if (dirs.forward) {
         made.push({ id: `w${way.id}:${seg}:f`, from: a.id, to: b.id, lanes: lanes.forward, ...base, geometry });
         if (aEdge) entries.add(a.id);
@@ -330,7 +351,17 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     const n = nodes.get(id);
     if (n) n.signalised = true;
   }
-  for (const l of links) if (nodes.get(l.to)?.signalised) l.greenShare = DEFAULT_GREEN_SHARE;
+  // At lights, the main road gets more green than a side road meeting it; roads of one rank share evenly.
+  const approaches = new Map<NodeId, Link[]>();
+  for (const l of links) if (nodes.get(l.to)?.signalised) approaches.set(l.to, [...(approaches.get(l.to) ?? []), l]);
+  for (const into of approaches.values()) {
+    const top = Math.max(...into.map(roadRank));
+    const gap = top - Math.min(...into.map(roadRank));
+    for (const l of into) {
+      const below = top - roadRank(l);
+      l.greenShare = gap === 0 ? DEFAULT_GREEN_SHARE : below === 0 ? MAIN_GREEN_SHARE[Math.min(gap, 2)] : SIDE_GREEN_SHARE[Math.min(below, 2)];
+    }
+  }
 
   const bannedTurns: Turn[] = [];
   for (const rel of relations) {

@@ -6,6 +6,7 @@ export type Link = {
   lengthM: number; lanes: number; freeSpeedKmh: number;
   capacityPerLaneVph: number;   // before green share
   greenShare?: number;          // 0.1-0.8 at a signalised approach; capacity x greenShare
+  roadType?: string;            // OSM highway value, such as "primary" or "motorway_link"
   name?: string; osmWayId?: number; geometry?: [number, number][]; // [lng, lat]
 };
 export type Turn = { from: LinkId; to: LinkId };        // allowed movements at a node; if a node has none listed, all are allowed except U-turns
