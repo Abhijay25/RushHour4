@@ -281,3 +281,36 @@ describe("networkFromOverpass signals on a folded way", () => {
     expect(net.nodes.some((x) => x.signalised)).toBe(false);
   });
 });
+
+describe("networkFromOverpass with roads split at the box edge", () => {
+  it("makes the edge node an entry when the outside part is a separate way", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.755), n(2, 1.315, 103.76), n(3, 1.315, 103.765),
+      w(9, [1, 2], { highway: "primary", oneway: "yes" }), w(10, [2, 3], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.entries).toEqual(["2"]);
+    expect(net.exits).toEqual([]);
+  });
+
+  it("makes the edge node an exit when the outside part is a separate way", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.765), n(2, 1.315, 103.77), n(3, 1.315, 103.775),
+      w(9, [1, 2], { highway: "primary", oneway: "yes" }), w(10, [2, 3], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.exits).toEqual(["2"]);
+    expect(net.entries).toEqual([]);
+  });
+});
+
+describe("networkFromOverpass with nodes at the same spot", () => {
+  it("joins them, so a side road on either id is reachable from the through road", () => {
+    // The through road uses node 2, the side road node 3, both at the same place.
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.762), n(2, 1.315, 103.765), n(3, 1.315, 103.765), n(4, 1.315, 103.768), n(5, 1.318, 103.765),
+      w(9, [1, 2, 3, 4], { highway: "primary", oneway: "yes" }), w(10, [3, 5], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    const result = assign(net, [{ from: "1", to: "5", vph: 100 }]);
+    expect(result.unroutable).toEqual([]);
+    expect(result.linkFlows[link(net, "2", "5").id]).toBeCloseTo(100, 6);
+  });
+});

@@ -164,6 +164,19 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     } else if (el.type === "relation") relations.push(el);
   }
 
+  // OSM nodes at the same spot are one junction, whichever of their ids a way uses.
+  const bySpot = new Map<string, number>();
+  const canonical = new Map<number, number>();
+  for (const [id, nd] of osmNodes) {
+    const key = `${nd.lat},${nd.lng}`;
+    const first = bySpot.get(key);
+    if (first === undefined) bySpot.set(key, id);
+    else if (nd.tags?.highway === "traffic_signals") osmNodes.get(first)!.tags = nd.tags;
+    canonical.set(id, first ?? id);
+  }
+  const canon = (id: number) => canonical.get(id) ?? id;
+  for (const w of ways) w.nodes = w.nodes.map(canon).filter((id, i, a) => i === 0 || id !== a[i - 1]);
+
   const usage = new Map<number, number>();
   for (const w of ways) for (const id of w.nodes) usage.set(id, (usage.get(id) ?? 0) + 1);
 
@@ -173,6 +186,12 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
   const exits = new Set<NodeId>();
   const signalised = new Set<NodeId>();
   const wayLinks = new Map<number, Link[]>();
+  // OSM nodes on the box edge where some road continues outside, by the direction of travel.
+  const inFromOutside = new Set<NodeId>();
+  const outToOutside = new Set<NodeId>();
+  const onEdge = (p: Point) =>
+    ((p.lat === bbox.south || p.lat === bbox.north) && p.lng >= bbox.west && p.lng <= bbox.east) ||
+    ((p.lng === bbox.west || p.lng === bbox.east) && p.lat >= bbox.south && p.lat <= bbox.north);
 
   for (const way of ways) {
     const pts = way.nodes.map((id) => ({ id, ...osmNodes.get(id)! })).filter((p) => p.lat !== undefined);
@@ -198,34 +217,39 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
       const p = pointAt(pts[i], pts[i + 1], t, bbox);
       return { id: `edge:${way.id}:${i}:${side}`, lat: p.lat, lng: p.lng, osm: false, split: true };
     };
-    // Set once part of the way lies outside the box, so a run starting on the edge is a crossing.
-    let sawOutside = false;
+    const dirs = directions(way.tags, way.type);
     for (let i = 0; i < pts.length - 1; i++) {
       const segLen = distanceM(pts[i], pts[i + 1]);
       if (segLen === 0) continue;
       const clip = clipSegment(pts[i], pts[i + 1], bbox);
       if (!clip || (clip[1] - clip[0]) * segLen < MIN_INSIDE_M) {
-        // Outside, or only touching the edge or a corner. A run that reached here ends on the edge.
+        // Outside, or only touching the edge or a corner.
         if (run) {
-          run.endsAtEdge = true;
           runs.push(run);
           run = null;
         }
-        sawOutside = true;
+        const [a, b] = [String(pts[i].id), String(pts[i + 1].id)];
+        if (onEdge(pts[i])) {
+          if (dirs.forward) outToOutside.add(a);
+          if (dirs.backward) inFromOutside.add(a);
+        }
+        if (onEdge(pts[i + 1])) {
+          if (dirs.forward) inFromOutside.add(b);
+          if (dirs.backward) outToOutside.add(b);
+        }
         continue;
       }
       const [t0, t1] = clip;
       if (!run) {
         run = t0 > 0
           ? { pts: [edgePoint(i, t0, "in")], startsAtEdge: true, endsAtEdge: false }
-          : { pts: [osmPoint(i)], startsAtEdge: sawOutside, endsAtEdge: false };
+          : { pts: [osmPoint(i)], startsAtEdge: false, endsAtEdge: false };
       }
       if (t1 < 1) {
         run.pts.push(edgePoint(i, t1, "out"));
         run.endsAtEdge = true;
         runs.push(run);
         run = null;
-        sawOutside = true;
       } else {
         run.pts.push(osmPoint(i + 1));
       }
@@ -257,7 +281,6 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
       return [{ pts: ps.slice(0, m + 1), aEdge: part.aEdge, bEdge: false }, { pts: ps.slice(m), aEdge: false, bEdge: part.bEdge }];
     });
 
-    const dirs = directions(way.tags, way.type);
     const lanes = lanesPerDirection(way.tags, way.type, way.isLinkRoad, dirs.forward && dirs.backward);
     const freeSpeedKmh = speedKmh(way.tags, way.type);
     const { capacityPerLaneVph } = ROAD_TYPES[way.type];
@@ -290,6 +313,11 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     links.push(...made);
   }
 
+  for (const l of links) {
+    if (inFromOutside.has(l.from)) entries.add(l.from);
+    if (outToOutside.has(l.to)) exits.add(l.to);
+  }
+
   for (const id of signalised) {
     const n = nodes.get(id);
     if (n) n.signalised = true;
@@ -303,7 +331,7 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     const via = rel.members.find((m) => m.role === "via" && m.type === "node");
     const to = rel.members.find((m) => m.role === "to" && m.type === "way");
     if (!from || !via || !to) continue;
-    const viaId = String(via.ref);
+    const viaId = String(canon(via.ref));
     const ins = (wayLinks.get(from.ref) ?? []).filter((l) => l.to === viaId);
     const outs = (wayLinks.get(to.ref) ?? []).filter((l) => l.from === viaId);
     const kind = rel.tags.restriction.slice(3);
