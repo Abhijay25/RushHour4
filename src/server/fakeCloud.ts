@@ -6,6 +6,7 @@ import fastifyStatic from "@fastify/static";
 import type { FastifyInstance } from "fastify";
 import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
+import type { Diagnoser } from "./diagnose";
 import type { VideoCheck } from "../shared/types";
 
 const UPLOAD_PREFIX = "/fake-gcs/upload/";
@@ -125,5 +126,36 @@ const CANNED_CHECK: VideoCheck = {
 export function createFakeGemini(delayMs = 3000): Gemini {
   return {
     checkVideo: () => new Promise((r) => setTimeout(() => r(structuredClone(CANNED_CHECK)), delayMs)),
+  };
+}
+
+const CANNED_DIAGNOSIS = {
+  summary: "Right-turning cars queue out of a short turn pocket and block the inner straight lane (fake diagnosis).",
+  causes: [
+    {
+      title: "Short right-turn pocket",
+      explanation: "The pocket holds about 6 cars. Longer queues spill into the inner straight lane and stop it.",
+      evidence: [
+        { atSec: 12, what: "The right-turn queue reaches past the end of the pocket." },
+        { atSec: 41, what: "Straight-ahead cars wait behind the turning queue on a green light." },
+      ],
+    },
+    {
+      title: "Bus pulling out of the stop",
+      explanation: "A bus leaving the stop just before the junction cuts across the outer lane.",
+      evidence: [{ atSec: 75, what: "A bus pulls out and the outer lane stops." }],
+    },
+  ],
+  turnCounts: [
+    { approach: "From the bottom of the frame", left: 9, straight: 46, right: 23, perMinutes: 3 },
+    { approach: "From the left of the frame", left: 4, straight: 31, right: 7, perMinutes: 3 },
+  ],
+  signal: { cycleSec: 120, green: [{ approach: "From the bottom of the frame", sec: 40 }] },
+  confidence: "medium",
+};
+
+export function createFakeDiagnoser(delayMs = 3000): Diagnoser {
+  return {
+    diagnose: () => new Promise((r) => setTimeout(() => r(JSON.stringify(CANNED_DIAGNOSIS)), delayMs)),
   };
 }

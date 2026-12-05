@@ -4,7 +4,8 @@ import { join, resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
 import { buildApp, type Deps } from "./app";
 import { loadConfig, type Config } from "./config";
-import { createFakeGemini, createFakeStorage, registerFakeCloud } from "./fakeCloud";
+import { createDiagnoser } from "./diagnose";
+import { createFakeDiagnoser, createFakeGemini, createFakeStorage, registerFakeCloud } from "./fakeCloud";
 import { createGemini } from "./gemini";
 import { createStorage } from "./storage";
 
@@ -25,6 +26,9 @@ const deps: Deps = {
   gemini: config.fakeCloud
     ? createFakeGemini()
     : createGemini({ project: config.project, location: config.location, model: config.geminiModel }),
+  diagnoser: config.fakeCloud
+    ? createFakeDiagnoser()
+    : createDiagnoser({ project: config.project, location: config.location, model: config.geminiModel }),
   sampleVideo: config.sampleVideo,
 };
 

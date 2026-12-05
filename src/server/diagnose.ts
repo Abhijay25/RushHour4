@@ -1,0 +1,231 @@
+import { GoogleGenAI, Type } from "@google/genai";
+import type { FastifyInstance } from "fastify";
+import type { Diagnosis, Evidence, JamCause, SignalTiming, TurnCount } from "../shared/types";
+import type { CheckInput } from "./gemini";
+import type { Storage } from "./storage";
+
+/** Asks Gemini why the junction jams. Resolves with the model's raw JSON text. */
+export interface Diagnoser {
+  diagnose(input: CheckInput): Promise<string>;
+}
+
+const PROMPT = `You are a traffic engineer watching a phone video of a road junction that jams every day.
+Explain why it jams, so a city planner can act on it.
+
+1. causes: the causes you can see, most important first. Look for: a lane blocked by turning vehicles,
+   a turn pocket too short for its queue, buses pulling out of a stop, cars stopping to drop people off,
+   vehicles blocking the junction box, and anything else you clearly see. For each cause give a short title,
+   a plain explanation, and evidence: the moments in the video that show it, as seconds from the start
+   of the full video (not from the start of the kept part), with what happens at that moment.
+2. turnCounts: for each approach you can see, the vehicles turning left, going straight and turning right
+   during the kept part, and perMinutes, the length of the kept part in minutes. Name approaches by road
+   name and direction if you know them, otherwise by side ("from the left of the frame").
+   Leave out an approach you cannot count.
+3. signal: if traffic lights are visible, the cycle length and the green time per approach in seconds.
+   Use null if there are no lights or you cannot time them. Leave out any timing you cannot see.
+4. confidence: how sure you are of the causes, "low", "medium" or "high".
+
+Only report what the video, the voice note or the commuter's note shows. If you cannot tell, say "unknown"
+in the text or leave the value out. Never guess numbers.`;
+
+const SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    summary: { type: Type.STRING },
+    causes: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          explanation: { type: Type.STRING },
+          evidence: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: { atSec: { type: Type.NUMBER }, what: { type: Type.STRING } },
+              required: ["atSec", "what"],
+            },
+          },
+        },
+        required: ["title", "explanation", "evidence"],
+      },
+    },
+    turnCounts: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          approach: { type: Type.STRING },
+          left: { type: Type.INTEGER },
+          straight: { type: Type.INTEGER },
+          right: { type: Type.INTEGER },
+          perMinutes: { type: Type.NUMBER },
+        },
+        required: ["approach", "left", "straight", "right", "perMinutes"],
+      },
+    },
+    // A response schema can't describe a map, so green times come back as a list.
+    signal: {
+      type: Type.OBJECT,
+      nullable: true,
+      properties: {
+        cycleSec: { type: Type.NUMBER },
+        green: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: { approach: { type: Type.STRING }, sec: { type: Type.NUMBER } },
+            required: ["approach", "sec"],
+          },
+        },
+      },
+    },
+    confidence: { type: Type.STRING, enum: ["low", "medium", "high"] },
+  },
+  required: ["summary", "causes", "turnCounts", "signal", "confidence"],
+};
+
+const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+
+export function buildDiagnoseParts(input: CheckInput): object[] {
+  const parts: object[] = [
+    {
+      fileData: { fileUri: input.videoUri, mimeType: input.videoMimeType },
+      videoMetadata: { startOffset: `${input.startSec}s`, endOffset: `${input.endSec}s`, fps: 1 },
+    },
+  ];
+  if (input.voiceUri) {
+    parts.push({ fileData: { fileUri: input.voiceUri, mimeType: input.voiceMimeType } });
+    parts.push({ text: "The audio above is the commuter's voice note about this junction." });
+  }
+  const context = [
+    `Kept part of the video: ${clock(input.startSec)} to ${clock(input.endSec)}.`,
+    input.place && `Place given by the commuter: ${input.place}`,
+    input.note && `Commuter's note: ${input.note}`,
+  ].filter(Boolean).join("\n");
+  parts.push({ text: `${PROMPT}\n\n${context}` });
+  return parts;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isText = (v: unknown): v is string => typeof v === "string";
+
+/** Maps every item, or returns null if the value isn't a list or any item is invalid. */
+function listOf<T>(v: unknown, item: (x: unknown) => T | null): T[] | null {
+  if (!Array.isArray(v)) return null;
+  const out = v.map(item);
+  return out.every((x) => x !== null) ? (out as T[]) : null;
+}
+
+const toEvidence = (v: unknown): Evidence | null =>
+  isObj(v) && isCount(v.atSec) && isText(v.what) ? { atSec: v.atSec, what: v.what } : null;
+
+function toCause(v: unknown): JamCause | null {
+  if (!isObj(v) || !isText(v.title) || !isText(v.explanation)) return null;
+  const evidence = listOf(v.evidence, toEvidence);
+  return evidence && { title: v.title, explanation: v.explanation, evidence };
+}
+
+function toTurnCount(v: unknown): TurnCount | null {
+  if (!isObj(v) || !isText(v.approach)) return null;
+  const { left, straight, right, perMinutes } = v;
+  if (!isCount(left) || !isCount(straight) || !isCount(right) || !isCount(perMinutes)) return null;
+  return { approach: v.approach, left, straight, right, perMinutes };
+}
+
+/** undefined means malformed; null means no signal seen. */
+function toSignal(v: unknown): SignalTiming | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (!isObj(v)) return undefined;
+  const signal: SignalTiming = {};
+  if (v.cycleSec !== undefined && v.cycleSec !== null) {
+    if (!isCount(v.cycleSec)) return undefined;
+    signal.cycleSec = v.cycleSec;
+  }
+  if (v.green !== undefined && v.green !== null) {
+    const green = listOf(v.green, (g) => (isObj(g) && isText(g.approach) && isCount(g.sec) ? [g.approach, g.sec] as const : null));
+    if (!green) return undefined;
+    if (green.length) signal.greenSec = Object.fromEntries(green);
+  }
+  return signal;
+}
+
+const CONFIDENCE = ["low", "medium", "high"] as const;
+
+/** Validates Gemini's JSON. Returns null if it is malformed or incomplete. */
+export function parseDiagnosis(text: string): Diagnosis | null {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObj(v) || !isText(v.summary)) return null;
+  const causes = listOf(v.causes, toCause);
+  const turnCounts = listOf(v.turnCounts, toTurnCount);
+  const signal = toSignal(v.signal);
+  const confidence = CONFIDENCE.find((c) => c === v.confidence);
+  if (!causes || !turnCounts || signal === undefined || !confidence) return null;
+  return { summary: v.summary, causes, turnCounts, signal, confidence };
+}
+
+export function createDiagnoser(opts: { project: string; location: string; model: string }): Diagnoser {
+  const ai = new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
+  return {
+    async diagnose(input) {
+      const res = await ai.models.generateContent({
+        model: opts.model,
+        contents: [{ role: "user", parts: buildDiagnoseParts(input) }],
+        config: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 },
+      });
+      return res.text ?? "";
+    },
+  };
+}
+
+type StoredUpload = { videoPath: string; videoMimeType: string; voicePath?: string; voiceMimeType?: string };
+type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string };
+
+const ID = /^[0-9a-f-]{36}$/;
+const SERVER_ERROR = { message: "Something went wrong on our side.", retryable: true };
+
+/** POST /api/uploads/:id/diagnose. The first answer is saved, so repeat calls cost nothing. */
+export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage; diagnoser: Diagnoser }) {
+  const { storage, diagnoser } = deps;
+
+  app.post<{ Params: { id: string } }>("/api/uploads/:id/diagnose", async (req, reply) => {
+    const { id } = req.params;
+    const meta = ID.test(id) ? await storage.readJson<StoredUpload>(`uploads/${id}/meta.json`) : null;
+    if (!meta) return reply.code(404).send({ message: "Upload not found." });
+
+    const savedPath = `uploads/${id}/diagnosis.json`;
+    const saved = await storage.readJson<Diagnosis>(savedPath);
+    if (saved) return saved;
+
+    const check = await storage.readJson<StoredCheck>(`uploads/${id}/check.json`);
+    if (!check) return reply.code(409).send({ message: "The video hasn't been checked yet." });
+
+    try {
+      const hasVoice = meta.voicePath ? await storage.exists(meta.voicePath) : false;
+      const text = await diagnoser.diagnose({
+        videoUri: storage.gsUri(meta.videoPath),
+        videoMimeType: meta.videoMimeType,
+        startSec: check.startSec,
+        endSec: check.endSec,
+        ...(check.note ? { note: check.note } : {}),
+        ...(check.place ? { place: check.place } : {}),
+        ...(hasVoice ? { voiceUri: storage.gsUri(meta.voicePath!), voiceMimeType: meta.voiceMimeType } : {}),
+      });
+      const diagnosis = parseDiagnosis(text);
+      if (!diagnosis) throw new Error(`Gemini returned a malformed diagnosis: ${text}`);
+      await storage.writeJson(savedPath, diagnosis);
+      return diagnosis;
+    } catch (err) {
+      req.log.error(err);
+      return reply.code(502).send(SERVER_ERROR);
+    }
+  });
+}

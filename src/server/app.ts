@@ -14,10 +14,12 @@ import {
 } from "../shared/validation";
 import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
+import { registerDiagnose, type Diagnoser } from "./diagnose";
 
 export type Deps = {
   storage: Storage;
   gemini: Gemini;
+  diagnoser?: Diagnoser;
   sampleVideo: { path: string; mimeType: string; durationSec: number };
 };
 
@@ -137,6 +139,8 @@ export function buildApp(deps: Deps) {
       return reply.code(502).send({ message: "Something went wrong on our side.", retryable: true });
     }
   });
+
+  if (deps.diagnoser) registerDiagnose(app, { storage: deps.storage, diagnoser: deps.diagnoser });
 
   return app;
 }
