@@ -12,6 +12,7 @@ import {
   StartScreen,
   UploadingScreen,
 } from "./ui/Screens";
+import { DiagnosisScreen } from "./ui/DiagnosisScreen";
 import { initialState, reduce, type Action, type UploadState } from "./uploadState";
 
 const SAMPLE_VIDEO = { fileName: "Sample video", mimeType: "video/mp4", sizeBytes: 0 };
@@ -26,6 +27,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
   const [voice, setVoice] = useState<VoiceNote | undefined>();
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleFailed, setSampleFailed] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
 
   // Each pick, sample or cancel starts a new run; late results from an older run are dropped.
   const run = useRef(0);
@@ -57,6 +59,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
     setMedia({});
     setVoice(undefined);
     setSampleFailed(false);
+    setDiagnosing(false);
   };
 
   const cancel = () => {
@@ -168,7 +171,20 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
           case "checking":
             return <CheckingScreen s={state} poster={media.poster} onCancel={cancel} />;
           case "ready":
-            return <ReadyScreen s={state} onStartOver={cancel} />;
+            return diagnosing ? (
+              <DiagnosisScreen
+                key={state.uploadId}
+                uploadId={state.uploadId}
+                videoSrc={media.src}
+                poster={media.poster}
+                startSec={state.trim?.startSec ?? 0}
+                clip={state}
+                onBack={() => setDiagnosing(false)}
+                onStartOver={cancel}
+              />
+            ) : (
+              <ReadyScreen s={state} onContinue={() => setDiagnosing(true)} onStartOver={cancel} />
+            );
           case "rejected":
             return state.canOverride ? (
               <RejectedScreen s={state} dispatch={(a) => (a.type === "cancel" ? cancel() : rawDispatch(a))} />
