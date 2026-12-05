@@ -14,11 +14,15 @@ SAMPLE_VIDEO_PATH="${SAMPLE_VIDEO_PATH:-samples/junction.mp4}"
 SAMPLE_VIDEO_DURATION_SEC="${SAMPLE_VIDEO_DURATION_SEC:?Set SAMPLE_VIDEO_DURATION_SEC to the sample video length in seconds}"
 
 SA="${SA_NAME}@${PROJECT}.iam.gserviceaccount.com"
+# Must match the account deploy/setup.sh granted roles/run.builder to.
+PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
+BUILD_SA="${BUILD_SA:-${PROJECT_NUMBER}-compute@developer.gserviceaccount.com}"
 cd "$(dirname "$0")/.."
 
 echo "==> Deploying ${SERVICE} to ${REGION} in ${PROJECT}"
 gcloud run deploy "$SERVICE" --source . --project "$PROJECT" --region "$REGION" \
-  --service-account "$SA" --allow-unauthenticated \
+  --service-account "$SA" --build-service-account "projects/${PROJECT}/serviceAccounts/${BUILD_SA}" \
+  --allow-unauthenticated \
   --memory 1Gi --timeout 300 \
   --set-env-vars "GCP_PROJECT=${PROJECT},GCP_LOCATION=${GCP_LOCATION},GCS_BUCKET=${BUCKET},GEMINI_MODEL=${GEMINI_MODEL},SAMPLE_VIDEO_PATH=${SAMPLE_VIDEO_PATH},SAMPLE_VIDEO_DURATION_SEC=${SAMPLE_VIDEO_DURATION_SEC}"
 
