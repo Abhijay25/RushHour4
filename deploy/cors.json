@@ -1,0 +1,18 @@
+[
+  {
+    "origin": ["__CLOUD_RUN_ORIGIN__", "http://localhost:5173"],
+    "method": ["PUT", "POST", "GET"],
+    "responseHeader": [
+      "Content-Type",
+      "Content-Range",
+      "Range",
+      "x-goog-resumable",
+      "x-guploader-uploadid",
+      "x-goog-generation",
+      "x-goog-hash",
+      "x-goog-stored-content-length",
+      "x-goog-upload-status"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

@@ -13,6 +13,9 @@ build/
 # Environment & secrets
 .env
 .env.local
+.env.*
+!.env.example
+*.log
 backend/.env
 
 # Local databases, caches & uploads
