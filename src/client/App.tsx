@@ -190,11 +190,11 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
                 onStartOver={cancel}
               />
             ) : (
-              <ReadyScreen s={state} onContinue={() => setDiagnosing(true)} onStartOver={cancel} />
+              <ReadyScreen s={state} media={media} onContinue={() => setDiagnosing(true)} onStartOver={cancel} />
             );
           case "rejected":
             return state.canOverride ? (
-              <RejectedScreen s={state} dispatch={(a) => (a.type === "cancel" ? cancel() : rawDispatch(a))} />
+              <RejectedScreen s={state} media={media} dispatch={(a) => (a.type === "cancel" ? cancel() : rawDispatch(a))} />
             ) : (
               <StartScreen
                 problem={state.reason}
@@ -205,7 +205,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
               />
             );
           case "error":
-            return <ErrorScreen s={state} onRetry={retry} onStartOver={cancel} />;
+            return <ErrorScreen s={state} media={media} onRetry={retry} onStartOver={cancel} />;
         }
       })()}
     </div>
