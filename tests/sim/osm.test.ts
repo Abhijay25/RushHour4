@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { assign } from "../../src/sim/assign";
 import type { Network, NodeId } from "../../src/sim/network";
 import type { BBox } from "../../src/sim/changes";
 import { networkFromOverpass, type OverpassJson } from "../../src/sim/osm";
@@ -174,5 +175,109 @@ describe("networkFromOverpass rules", () => {
     expect(networkFromOverpass(oneWay({ highway: "primary" }, [1.33, 103.762], [1.33, 103.768]), box)).toEqual({
       nodes: [], links: [], bannedTurns: [], entries: [], exits: [],
     });
+  });
+});
+
+type El = OverpassJson["elements"][number];
+const n = (id: number, lat: number, lon: number, tags?: Record<string, string>): El => ({ type: "node", id, lat, lon, ...(tags ? { tags } : {}) });
+const w = (id: number, nodes: number[], tags: Record<string, string>): El => ({ type: "way", id, nodes, tags });
+const noTurn = (restriction: string, from: number, via: number, to: number): El => ({
+  type: "relation", id: 900, tags: { type: "restriction", restriction },
+  members: [{ type: "way", ref: from, role: "from" }, { type: "node", ref: via, role: "via" }, { type: "way", ref: to, role: "to" }],
+});
+
+describe("networkFromOverpass at the box edge", () => {
+  it("makes an OSM node exactly on the edge an entry when the road comes in through it, keeping its id", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.755), n(2, 1.315, 103.76), n(3, 1.315, 103.765), w(9, [1, 2, 3], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.entries).toEqual(["2"]);
+    expect(net.exits).toEqual([]);
+    expect(net.links.map((l) => [l.from, l.to])).toEqual([["2", "3"]]);
+  });
+
+  it("makes an OSM node exactly on the edge an exit when the road leaves through it", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.765), n(2, 1.315, 103.77), n(3, 1.315, 103.775), w(9, [1, 2, 3], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.exits).toEqual(["2"]);
+    expect(net.entries).toEqual([]);
+  });
+
+  it("keeps a junction on the edge shared with a road outside as one node", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.755), n(2, 1.315, 103.76), n(3, 1.315, 103.765), n(4, 1.32, 103.755),
+      w(9, [1, 2, 3], { highway: "primary" }), w(8, [4, 2], { highway: "primary" }),
+    ] }, box);
+    expect(net.nodes.map((x) => x.id).sort()).toEqual(["2", "3"]);
+    expect(net.entries).toEqual(["2"]);
+    expect(net.exits).toEqual(["2"]);
+  });
+
+  it("leaves out a road that only touches a corner of the box", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.305, 103.755), n(2, 1.31, 103.76), n(3, 1.305, 103.765), w(9, [1, 2, 3], { highway: "primary" }),
+    ] }, box);
+    expect(net).toEqual({ nodes: [], links: [], bannedTurns: [], entries: [], exits: [] });
+  });
+
+  it("does not take a road that starts on the edge and goes in as an entry", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.76), n(2, 1.315, 103.765), w(9, [1, 2], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.entries).toEqual([]);
+  });
+});
+
+describe("networkFromOverpass turn restrictions", () => {
+  it("bans the only candidate turn even when its angle does not look like the named turn", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.312, 103.765), n(2, 1.315, 103.765), n(3, 1.318, 103.766),
+      w(10, [1, 2], { highway: "primary", oneway: "yes" }), w(11, [2, 3], { highway: "primary", oneway: "yes" }),
+      noTurn("no_right_turn", 10, 2, 11),
+    ] }, box);
+    expect(net.bannedTurns).toEqual([{ from: link(net, "1", "2").id, to: link(net, "2", "3").id }]);
+  });
+
+  it("picks the approach by the turn's direction when the from road runs through the via node", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.312, 103.765), n(2, 1.315, 103.765), n(3, 1.318, 103.765), n(4, 1.315, 103.768),
+      w(10, [1, 2, 3], { highway: "primary" }), w(11, [2, 4], { highway: "primary", oneway: "yes" }),
+      noTurn("no_right_turn", 10, 2, 11),
+    ] }, box);
+    expect(net.bannedTurns).toEqual([{ from: link(net, "1", "2").id, to: link(net, "2", "4").id }]);
+  });
+});
+
+describe("networkFromOverpass loops", () => {
+  it("keeps a roundabout joined to one road, split in the middle", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.765), n(2, 1.3153, 103.7653), n(3, 1.3156, 103.765), n(4, 1.3153, 103.7647), n(5, 1.312, 103.765),
+      w(10, [1, 2, 3, 4, 1], { highway: "tertiary", junction: "roundabout" }), w(11, [5, 1], { highway: "tertiary" }),
+    ] }, box);
+    expect(linksBetween(net, "1", "3")).toHaveLength(1);
+    expect(linksBetween(net, "3", "1")).toHaveLength(1);
+    expect(net.links.filter((l) => l.osmWayId === 10)).toHaveLength(2);
+  });
+
+  it("routes through a roundabout with two junctions in both directions", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.765), n(2, 1.3153, 103.7653), n(3, 1.3156, 103.765), n(4, 1.3153, 103.7647),
+      n(5, 1.312, 103.765), n(6, 1.319, 103.765),
+      w(10, [1, 2, 3, 4, 1], { highway: "tertiary", junction: "roundabout" }),
+      w(11, [5, 1], { highway: "tertiary" }), w(12, [3, 6], { highway: "tertiary" }),
+    ] }, box);
+    const result = assign(net, [{ from: "5", to: "6", vph: 100 }, { from: "6", to: "5", vph: 100 }]);
+    expect(result.unroutable).toEqual([]);
+  });
+});
+
+describe("networkFromOverpass signals on a folded way", () => {
+  it("measures the 30 m along the way, not in a straight line", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.765), n(2, 1.3159, 103.765), n(3, 1.3152, 103.7651, { highway: "traffic_signals" }), n(4, 1.3152, 103.7655),
+      w(10, [1, 2, 3, 4], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    expect(net.nodes.some((x) => x.signalised)).toBe(false);
   });
 });

@@ -23,6 +23,8 @@ const ROAD_TYPES: Record<RoadType, { lanes: number; speedKmh: number; capacityPe
 };
 const LINK_ROAD_LANES = 1;
 const SIGNAL_RADIUS_M = 30;
+/** Less of a segment than this inside the box is a touch on the edge, not a crossing. */
+const MIN_INSIDE_M = 0.01;
 
 type Point = { lat: number; lng: number };
 
@@ -192,29 +194,68 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
       if (split && nearSignal(i)) signalised.add(id);
       return { id, lat: p.lat, lng: p.lng, osm: true, split };
     };
+    const edgePoint = (i: number, t: number, side: "in" | "out"): PathPoint => {
+      const p = pointAt(pts[i], pts[i + 1], t, bbox);
+      return { id: `edge:${way.id}:${i}:${side}`, lat: p.lat, lng: p.lng, osm: false, split: true };
+    };
+    // Set once part of the way lies outside the box, so a run starting on the edge is a crossing.
+    let sawOutside = false;
     for (let i = 0; i < pts.length - 1; i++) {
+      const segLen = distanceM(pts[i], pts[i + 1]);
+      if (segLen === 0) continue;
       const clip = clipSegment(pts[i], pts[i + 1], bbox);
-      if (!clip) continue;
+      if (!clip || (clip[1] - clip[0]) * segLen < MIN_INSIDE_M) {
+        // Outside, or only touching the edge or a corner. A run that reached here ends on the edge.
+        if (run) {
+          run.endsAtEdge = true;
+          runs.push(run);
+          run = null;
+        }
+        sawOutside = true;
+        continue;
+      }
       const [t0, t1] = clip;
       if (!run) {
-        if (t0 > 0) {
-          const p = pointAt(pts[i], pts[i + 1], t0, bbox);
-          run = { pts: [{ id: `edge:${way.id}:${i}:in`, ...p, osm: false, split: true }], startsAtEdge: true, endsAtEdge: false };
-        } else {
-          run = { pts: [osmPoint(i)], startsAtEdge: false, endsAtEdge: false };
-        }
+        run = t0 > 0
+          ? { pts: [edgePoint(i, t0, "in")], startsAtEdge: true, endsAtEdge: false }
+          : { pts: [osmPoint(i)], startsAtEdge: sawOutside, endsAtEdge: false };
       }
       if (t1 < 1) {
-        const p = pointAt(pts[i], pts[i + 1], t1, bbox);
-        run.pts.push({ id: `edge:${way.id}:${i}:out`, ...p, osm: false, split: true });
+        run.pts.push(edgePoint(i, t1, "out"));
         run.endsAtEdge = true;
         runs.push(run);
         run = null;
+        sawOutside = true;
       } else {
         run.pts.push(osmPoint(i + 1));
       }
     }
     if (run) runs.push(run);
+
+    type Part = { pts: PathPoint[]; aEdge: boolean; bEdge: boolean };
+    let parts: Part[] = [];
+    for (const r of runs) {
+      const cuts = r.pts.flatMap((p, i) => (i === 0 || i === r.pts.length - 1 || p.split ? [i] : []));
+      for (let c = 0; c < cuts.length - 1; c++) {
+        parts.push({ pts: r.pts.slice(cuts[c], cuts[c + 1] + 1), aEdge: c === 0 && r.startsAtEdge, bEdge: c === cuts.length - 2 && r.endsAtEdge });
+      }
+    }
+    // A closed way (a roundabout) or a loop back to the same node: split each arc in the middle, so no link
+    // starts and ends at one node and two arcs between the same junctions are not mistaken for a U-turn.
+    const closed = pts.length > 2 && pts[0].id === pts[pts.length - 1].id;
+    let mid = 0;
+    parts = parts.flatMap((part) => {
+      const { pts: ps } = part;
+      if (!closed && ps[0].id !== ps[ps.length - 1].id) return [part];
+      let m = Math.floor(ps.length / 2);
+      if (ps.length === 2) {
+        const a = ps[0];
+        const b = ps[1];
+        ps.splice(1, 0, { id: `mid:${way.id}:${mid++}`, lat: (a.lat + b.lat) / 2, lng: (a.lng + b.lng) / 2, osm: false, split: true });
+        m = 1;
+      }
+      return [{ pts: ps.slice(0, m + 1), aEdge: part.aEdge, bEdge: false }, { pts: ps.slice(m), aEdge: false, bEdge: part.bEdge }];
+    });
 
     const dirs = directions(way.tags, way.type);
     const lanes = lanesPerDirection(way.tags, way.type, way.isLinkRoad, dirs.forward && dirs.backward);
@@ -223,33 +264,27 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     const made: Link[] = [];
     let seg = 0;
 
-    for (const r of runs) {
-      const cuts = r.pts.flatMap((p, i) => (i === 0 || i === r.pts.length - 1 || p.split ? [i] : []));
-      for (let c = 0; c < cuts.length - 1; c++) {
-        const part = r.pts.slice(cuts[c], cuts[c + 1] + 1);
-        const a = part[0];
-        const b = part[part.length - 1];
-        if (a.id === b.id) continue;
-        let lengthM = 0;
-        for (let i = 1; i < part.length; i++) lengthM += distanceM(part[i - 1], part[i]);
-        if (lengthM === 0) continue;
-        for (const p of [a, b]) if (!nodes.has(p.id)) nodes.set(p.id, { id: p.id, lat: p.lat, lng: p.lng });
-        const geometry = part.map((p) => [p.lng, p.lat] as [number, number]);
-        const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
-        const aIsEdge = c === 0 && r.startsAtEdge;
-        const bIsEdge = c === cuts.length - 2 && r.endsAtEdge;
-        if (dirs.forward) {
-          made.push({ id: `w${way.id}:${seg}:f`, from: a.id, to: b.id, lanes: lanes.forward, ...base, geometry });
-          if (aIsEdge) entries.add(a.id);
-          if (bIsEdge) exits.add(b.id);
-        }
-        if (dirs.backward) {
-          made.push({ id: `w${way.id}:${seg}:b`, from: b.id, to: a.id, lanes: lanes.backward, ...base, geometry: [...geometry].reverse() });
-          if (bIsEdge) entries.add(b.id);
-          if (aIsEdge) exits.add(a.id);
-        }
-        seg++;
+    for (const { pts: part, aEdge, bEdge } of parts) {
+      const a = part[0];
+      const b = part[part.length - 1];
+      if (a.id === b.id) continue;
+      let lengthM = 0;
+      for (let i = 1; i < part.length; i++) lengthM += distanceM(part[i - 1], part[i]);
+      if (lengthM === 0) continue;
+      for (const p of [a, b]) if (!nodes.has(p.id)) nodes.set(p.id, { id: p.id, lat: p.lat, lng: p.lng });
+      const geometry = part.map((p) => [p.lng, p.lat] as [number, number]);
+      const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
+      if (dirs.forward) {
+        made.push({ id: `w${way.id}:${seg}:f`, from: a.id, to: b.id, lanes: lanes.forward, ...base, geometry });
+        if (aEdge) entries.add(a.id);
+        if (bEdge) exits.add(b.id);
       }
+      if (dirs.backward) {
+        made.push({ id: `w${way.id}:${seg}:b`, from: b.id, to: a.id, lanes: lanes.backward, ...base, geometry: [...geometry].reverse() });
+        if (bEdge) entries.add(b.id);
+        if (aEdge) exits.add(a.id);
+      }
+      seg++;
     }
     wayLinks.set(way.id, made);
     links.push(...made);
@@ -272,11 +307,10 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     const ins = (wayLinks.get(from.ref) ?? []).filter((l) => l.to === viaId);
     const outs = (wayLinks.get(to.ref) ?? []).filter((l) => l.from === viaId);
     const kind = rel.tags.restriction.slice(3);
-    for (const i of ins) {
-      for (const o of outs) {
-        if (i.id !== o.id && turnMatches(kind, turnAngle(i, o))) bannedTurns.push({ from: i.id, to: o.id });
-      }
-    }
+    const pairs = ins.flatMap((i) => outs.filter((o) => o.id !== i.id).map((o) => ({ from: i, to: o })));
+    // One candidate pair is the turn meant; several are told apart by the turn's direction.
+    const meant = pairs.length === 1 ? pairs : pairs.filter((p) => turnMatches(kind, turnAngle(p.from, p.to)));
+    for (const p of meant) bannedTurns.push({ from: p.from.id, to: p.to.id });
   }
 
   return { nodes: [...nodes.values()], links, bannedTurns, entries: [...entries].sort(), exits: [...exits].sort() };
