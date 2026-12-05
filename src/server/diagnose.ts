@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { FastifyInstance } from "fastify";
 import type { Diagnosis, Evidence, JamCause, SignalTiming, TurnCount } from "../shared/types";
@@ -111,6 +112,7 @@ export function buildDiagnoseParts(input: CheckInput): object[] {
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isWhole = (v: unknown): v is number => isCount(v) && Number.isInteger(v);
 const isText = (v: unknown): v is string => typeof v === "string";
 
 /** Maps every item, or returns null if the value isn't a list or any item is invalid. */
@@ -132,7 +134,7 @@ function toCause(v: unknown): JamCause | null {
 function toTurnCount(v: unknown): TurnCount | null {
   if (!isObj(v) || !isText(v.approach)) return null;
   const { left, straight, right, perMinutes } = v;
-  if (!isCount(left) || !isCount(straight) || !isCount(right) || !isCount(perMinutes)) return null;
+  if (!isWhole(left) || !isWhole(straight) || !isWhole(right) || !isCount(perMinutes)) return null;
   return { approach: v.approach, left, straight, right, perMinutes };
 }
 
@@ -172,6 +174,15 @@ export function parseDiagnosis(text: string): Diagnosis | null {
   return { summary: v.summary, causes, turnCounts, signal, confidence };
 }
 
+/** Seconds of slack for moments Gemini places on the edge of the kept part. */
+const EDGE_SEC = 1;
+
+/** Drops evidence outside the kept part, since the player would seek to footage Gemini never saw. */
+export function keepInTrim(d: Diagnosis, startSec: number, endSec: number): Diagnosis {
+  const inside = (e: Evidence) => e.atSec >= startSec - EDGE_SEC && e.atSec <= endSec + EDGE_SEC;
+  return { ...d, causes: d.causes.map((c) => ({ ...c, evidence: c.evidence.filter(inside) })) };
+}
+
 export function createDiagnoser(opts: { project: string; location: string; model: string }): Diagnoser {
   const ai = new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
   return {
@@ -189,42 +200,67 @@ export function createDiagnoser(opts: { project: string; location: string; model
 type StoredUpload = { videoPath: string; videoMimeType: string; voicePath?: string; voiceMimeType?: string };
 type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string };
 
+/** A diagnosis saved together with the check it explains, so a new check never gets an old answer. */
+type Saved = { checkKey: string; diagnosis: Diagnosis };
+
 const ID = /^[0-9a-f-]{36}$/;
 const SERVER_ERROR = { message: "Something went wrong on our side.", retryable: true };
 
-/** POST /api/uploads/:id/diagnose. The first answer is saved, so repeat calls cost nothing. */
+/** Identifies one check of an upload: checking again with another trim, note or place gives a new key. */
+export function checkKey(c: StoredCheck): string {
+  return createHash("sha256").update(JSON.stringify([c.startSec, c.endSec, c.note ?? "", c.place ?? ""])).digest("hex").slice(0, 16);
+}
+
+/**
+ * POST /api/uploads/:id/diagnose. The first answer is saved with its check, so repeat calls cost nothing.
+ * Requests for the same check on this instance share one Gemini call.
+ */
 export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage; diagnoser: Diagnoser }) {
   const { storage, diagnoser } = deps;
+  const inFlight = new Map<string, Promise<Diagnosis>>();
+
+  async function run(id: string, key: string, meta: StoredUpload, check: StoredCheck): Promise<Diagnosis> {
+    const hasVoice = meta.voicePath ? await storage.exists(meta.voicePath) : false;
+    const text = await diagnoser.diagnose({
+      videoUri: storage.gsUri(meta.videoPath),
+      videoMimeType: meta.videoMimeType,
+      startSec: check.startSec,
+      endSec: check.endSec,
+      ...(check.note ? { note: check.note } : {}),
+      ...(check.place ? { place: check.place } : {}),
+      ...(hasVoice ? { voiceUri: storage.gsUri(meta.voicePath!), voiceMimeType: meta.voiceMimeType } : {}),
+    });
+    const parsed = parseDiagnosis(text);
+    // The model's text can repeat the commuter's note or voice note, so it stays out of the logs.
+    if (!parsed) throw new Error("Gemini returned a malformed diagnosis");
+    const diagnosis = keepInTrim(parsed, check.startSec, check.endSec);
+    const saved: Saved = { checkKey: key, diagnosis };
+    await storage.writeJson(`uploads/${id}/diagnosis.json`, saved);
+    return diagnosis;
+  }
 
   app.post<{ Params: { id: string } }>("/api/uploads/:id/diagnose", async (req, reply) => {
     const { id } = req.params;
     const meta = ID.test(id) ? await storage.readJson<StoredUpload>(`uploads/${id}/meta.json`) : null;
     if (!meta) return reply.code(404).send({ message: "Upload not found." });
 
-    const savedPath = `uploads/${id}/diagnosis.json`;
-    const saved = await storage.readJson<Diagnosis>(savedPath);
-    if (saved) return saved;
-
     const check = await storage.readJson<StoredCheck>(`uploads/${id}/check.json`);
     if (!check) return reply.code(409).send({ message: "The video hasn't been checked yet." });
+    const key = checkKey(check);
 
+    const saved = await storage.readJson<Saved>(`uploads/${id}/diagnosis.json`);
+    if (saved?.checkKey === key) return saved.diagnosis;
+
+    const flightKey = `${id}:${key}`;
+    let work = inFlight.get(flightKey);
+    if (!work) {
+      work = run(id, key, meta, check).finally(() => inFlight.delete(flightKey));
+      inFlight.set(flightKey, work);
+    }
     try {
-      const hasVoice = meta.voicePath ? await storage.exists(meta.voicePath) : false;
-      const text = await diagnoser.diagnose({
-        videoUri: storage.gsUri(meta.videoPath),
-        videoMimeType: meta.videoMimeType,
-        startSec: check.startSec,
-        endSec: check.endSec,
-        ...(check.note ? { note: check.note } : {}),
-        ...(check.place ? { place: check.place } : {}),
-        ...(hasVoice ? { voiceUri: storage.gsUri(meta.voicePath!), voiceMimeType: meta.voiceMimeType } : {}),
-      });
-      const diagnosis = parseDiagnosis(text);
-      if (!diagnosis) throw new Error(`Gemini returned a malformed diagnosis: ${text}`);
-      await storage.writeJson(savedPath, diagnosis);
-      return diagnosis;
+      return await work;
     } catch (err) {
-      req.log.error(err);
+      req.log.error({ uploadId: id, reason: (err as Error).message }, "diagnosis failed");
       return reply.code(502).send(SERVER_ERROR);
     }
   });

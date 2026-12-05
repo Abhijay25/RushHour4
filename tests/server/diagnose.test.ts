@@ -1,6 +1,8 @@
+import Fastify from "fastify";
+import { Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { buildApp, type Deps } from "../../src/server/app";
-import { buildDiagnoseParts, parseDiagnosis, type Diagnoser } from "../../src/server/diagnose";
+import { buildDiagnoseParts, checkKey, parseDiagnosis, registerDiagnose, type Diagnoser } from "../../src/server/diagnose";
 import { createFakeDiagnoser } from "../../src/server/fakeCloud";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -27,22 +29,31 @@ const raw = {
     {
       title: "Short right-turn pocket",
       explanation: "The pocket holds about 6 cars, so the queue blocks the inner straight lane.",
-      evidence: [{ atSec: 74, what: "Queue reaches past the pocket" }],
+      evidence: [
+        { atSec: 74, what: "Queue reaches past the pocket" },
+        { atSec: 12, what: "Before the kept part" },
+      ],
     },
   ],
   turnCounts: [{ approach: "Commonwealth Ave West eastbound", left: 12, straight: 80, right: 41, perMinutes: 3 }],
   signal: { cycleSec: 120, green: [{ approach: "Commonwealth Ave West eastbound", sec: 40 }] },
   confidence: "medium",
 };
-const diagnosis = {
+const parsed = {
   ...raw,
   signal: { cycleSec: 120, greenSec: { "Commonwealth Ave West eastbound": 40 } },
 };
+/** What the route returns for a 30-210 s trim: the moment at 12 s is outside it and dropped. */
+const diagnosis = {
+  ...parsed,
+  causes: [{ ...raw.causes[0], evidence: [{ atSec: 74, what: "Queue reaches past the pocket" }] }],
+};
 
-function deps(files: Record<string, unknown>, answer: string | Error = JSON.stringify(raw)) {
+function deps(files: Record<string, unknown>, answer: string | Error | (() => Promise<string>) = JSON.stringify(raw)) {
   const store = new Map(Object.entries(files));
   const diagnoser: Diagnoser = {
     diagnose: vi.fn(async () => {
+      if (typeof answer === "function") return answer();
       if (answer instanceof Error) throw answer;
       return answer;
     }),
@@ -98,7 +109,7 @@ describe("POST /api/uploads/:id/diagnose", () => {
       voiceUri: `gs://bucket/uploads/${ID}/voice.webm`,
       voiceMimeType: "audio/webm",
     });
-    expect(store.get(`uploads/${ID}/diagnosis.json`)).toEqual(diagnosis);
+    expect(store.get(`uploads/${ID}/diagnosis.json`)).toEqual({ checkKey: checkKey(checkFile), diagnosis });
   });
 
   it("returns the saved diagnosis on a repeat call without asking Gemini again", async () => {
@@ -116,6 +127,80 @@ describe("POST /api/uploads/:id/diagnose", () => {
     expect(res.statusCode).toBe(502);
     expect(res.json()).toMatchObject({ retryable: true });
     expect(store.has(`uploads/${ID}/diagnosis.json`)).toBe(false);
+  });
+
+  it("asks again when the video was checked again with another trim", async () => {
+    const { d, diagnoser, store } = deps(checked());
+    await post(d);
+    store.set(`uploads/${ID}/check.json`, { ...checkFile, startSec: 90, endSec: 180 });
+    const res = await post(d);
+    expect(res.statusCode).toBe(200);
+    expect(diagnoser.diagnose).toHaveBeenCalledTimes(2);
+    expect(diagnoser.diagnose).toHaveBeenLastCalledWith(expect.objectContaining({ startSec: 90, endSec: 180 }));
+  });
+
+  it("does not hand an answer for an older check to the new check, when the recheck lands mid-diagnosis", async () => {
+    let finish: (t: string) => void = () => {};
+    const { d, diagnoser, store } = deps(checked(), () => new Promise((r) => (finish = r)));
+    const app = buildApp(d);
+    const first = app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    await vi.waitFor(() => expect(diagnoser.diagnose).toHaveBeenCalledTimes(1));
+    store.set(`uploads/${ID}/check.json`, { ...checkFile, startSec: 90, endSec: 180 });
+    finish(JSON.stringify(raw));
+    expect((await first).statusCode).toBe(200);
+
+    (diagnoser.diagnose as ReturnType<typeof vi.fn>).mockResolvedValueOnce(JSON.stringify({ ...raw, summary: "new" }));
+    const second = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    expect(second.json().summary).toBe("new");
+    expect(diagnoser.diagnose).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares one Gemini call between overlapping requests for the same check", async () => {
+    let finish: (t: string) => void = () => {};
+    const { d, diagnoser } = deps(checked(), () => new Promise((r) => (finish = r)));
+    const app = buildApp(d);
+    const a = app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    const b = app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    await vi.waitFor(() => expect(diagnoser.diagnose).toHaveBeenCalledTimes(1));
+    await new Promise((r) => setTimeout(r, 10));
+    finish(JSON.stringify(raw));
+    const [ra, rb] = await Promise.all([a, b]);
+    expect(ra.json()).toEqual(diagnosis);
+    expect(rb.json()).toEqual(diagnosis);
+    expect(diagnoser.diagnose).toHaveBeenCalledTimes(1);
+  });
+
+  it("can try again after a failed attempt", async () => {
+    const { d, diagnoser } = deps(checked(), new Error("quota"));
+    const app = buildApp(d);
+    expect((await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` })).statusCode).toBe(502);
+    (diagnoser.diagnose as ReturnType<typeof vi.fn>).mockResolvedValueOnce(JSON.stringify(raw));
+    expect((await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` })).statusCode).toBe(200);
+  });
+
+  it("returns 502 and saves nothing when one evidence item is malformed", async () => {
+    const bad = { ...raw, causes: [raw.causes[0], { ...raw.causes[0], evidence: [{ atSec: "soon", what: "x" }] }] };
+    const { d, store } = deps(checked(), JSON.stringify(bad));
+    expect((await post(d)).statusCode).toBe(502);
+    expect(store.has(`uploads/${ID}/diagnosis.json`)).toBe(false);
+  });
+
+  it("keeps the model's malformed text out of the logs and the response", async () => {
+    const lines: string[] = [];
+    const stream = new Writable({
+      write(chunk, _enc, done) {
+        lines.push(String(chunk));
+        done();
+      },
+    });
+    const { d } = deps(checked(), JSON.stringify({ summary: "SECRET-NOTE-MARKER", causes: "x" }));
+    const app = Fastify({ logger: { level: "info", stream } });
+    registerDiagnose(app, { storage: d.storage, diagnoser: d.diagnoser! });
+    const res = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    expect(res.statusCode).toBe(502);
+    expect(res.body).not.toContain("SECRET-NOTE-MARKER");
+    expect(lines.join("")).toContain("diagnosis failed");
+    expect(lines.join("")).not.toContain("SECRET-NOTE-MARKER");
   });
 
   it("returns a retryable 502 when Gemini fails", async () => {
@@ -181,7 +266,7 @@ describe("buildDiagnoseParts", () => {
 
 describe("parseDiagnosis", () => {
   it("turns Gemini's list of green times into a map by approach", () => {
-    expect(parseDiagnosis(JSON.stringify(raw))).toEqual(diagnosis);
+    expect(parseDiagnosis(JSON.stringify(raw))).toEqual(parsed);
   });
 
   it("keeps a missing signal as null and a signal with no timings as empty", () => {
@@ -196,6 +281,7 @@ describe("parseDiagnosis", () => {
     ["causes not a list", JSON.stringify({ ...raw, causes: "lots" })],
     ["evidence without a time", JSON.stringify({ ...raw, causes: [{ ...raw.causes[0], evidence: [{ what: "x" }] }] })],
     ["negative time", JSON.stringify({ ...raw, causes: [{ ...raw.causes[0], evidence: [{ atSec: -1, what: "x" }] }] })],
+    ["fractional count", JSON.stringify({ ...raw, turnCounts: [{ ...raw.turnCounts[0], left: 2.5 }] })],
     ["count as text", JSON.stringify({ ...raw, turnCounts: [{ ...raw.turnCounts[0], left: "unknown" }] })],
     ["unknown confidence", JSON.stringify({ ...raw, confidence: "sure" })],
     ["green time as text", JSON.stringify({ ...raw, signal: { green: [{ approach: "x", sec: "40" }] } })],
@@ -205,8 +291,11 @@ describe("parseDiagnosis", () => {
 });
 
 describe("fake diagnoser", () => {
-  it("answers with a diagnosis the parser accepts", async () => {
-    const text = await createFakeDiagnoser(0).diagnose({ videoUri: "x", videoMimeType: "video/mp4", startSec: 0, endSec: 60 });
-    expect(parseDiagnosis(text)).not.toBeNull();
+  it("answers with a diagnosis the parser accepts, with every moment inside the kept part", async () => {
+    const text = await createFakeDiagnoser(0).diagnose({ videoUri: "x", videoMimeType: "video/mp4", startSec: 30, endSec: 150 });
+    const d = parseDiagnosis(text)!;
+    const times = d.causes.flatMap((c) => c.evidence.map((e) => e.atSec));
+    expect(times.length).toBeGreaterThan(0);
+    expect(times.every((t) => t >= 30 && t <= 150)).toBe(true);
   });
 });
