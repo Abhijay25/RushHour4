@@ -13,8 +13,10 @@ export type ClipInfo = Partial<Pick<Of<"selected">, "video" | "trim" | "place" |
 
 export const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm,video/*";
 
-export function Screen({ title, onCancel, cancelLabel, back, children, bar }: {
+export function Screen({ title, brand, onCancel, cancelLabel, back, children, bar }: {
   title: string;
+  /** Shows the logo and name instead of the centred title bar (Start screen). */
+  brand?: boolean;
   onCancel?: () => void;
   cancelLabel?: string;
   /** Shows "Back" instead of "Cancel" on the left. */
@@ -24,6 +26,12 @@ export function Screen({ title, onCancel, cancelLabel, back, children, bar }: {
 }) {
   return (
     <section className="screen">
+      {brand ? (
+        <header className="brandbar">
+          <LogoMark />
+          <h1>{title}</h1>
+        </header>
+      ) : (
       <header className="topbar">
         <div className="side">
           {onCancel && (
@@ -35,6 +43,7 @@ export function Screen({ title, onCancel, cancelLabel, back, children, bar }: {
         <h1>{title}</h1>
         <div className="side r" />
       </header>
+      )}
       {children}
       <div className="bar">{bar}</div>
     </section>
@@ -88,6 +97,7 @@ export function StartScreen({ problem, sampleBusy, sampleFailed, onPick, onSampl
   return (
     <Screen
       title="RushHour4"
+      brand
       bar={
         <>
           {problem && (
@@ -109,19 +119,19 @@ export function StartScreen({ problem, sampleBusy, sampleFailed, onPick, onSampl
               }}
             />
           </label>
-          <button type="button" className="textbtn accent" aria-disabled={sampleBusy} onClick={() => !sampleBusy && onSample()}>
+          <button type="button" className="textbtn accent quiet" aria-disabled={sampleBusy} onClick={() => !sampleBusy && onSample()}>
             Try our sample video
           </button>
         </>
       }
     >
-      <div className="scroll">
-        <Hero />
+      <div className="scroll start">
+        <JunctionHero />
         <div className="field">
           <h2 className="h2">Show us the junction that jams</h2>
           <p className="lead">Film it for 30 seconds or more. We find out why it jams and share it with the planners who can fix it.</p>
         </div>
-        <ol className="steps">
+        <ol className="steps card">
           <li>
             <b>1</b>
             <span>Film from a bridge or a pavement, phone held still</span>
@@ -360,26 +370,83 @@ export function CheckingScreen({ s, poster, onCancel }: { s: Of<"checking">; pos
   );
 }
 
-function CheckRow({ ok, label, yes }: { ok: boolean; label: string; yes: string }) {
+type Media = { src?: string; poster?: string };
+
+function Chip({ ok, label, yes }: { ok: boolean; label: string; yes: string }) {
   return (
-    <li>
-      <span className="k">{label}</span>
-      <span className={ok ? "v" : "v no"}>{ok ? yes : "No"}</span>
+    <li className={ok ? undefined : "no"}>
+      <span className="ic" data-i={ok ? "\u2713" : "!"} aria-hidden="true" />
+      <span>
+        {label}: <b>{ok ? yes : "No"}</b>
+      </span>
     </li>
   );
 }
 
-function Headline({ title, lead }: { title: string; lead?: string }) {
+/** Status circle and headline on one row, the lead under it. */
+function Verdict({ tone, icon, title, lead }: { tone: "go" | "wait" | "stop"; icon: string; title: string; lead?: string }) {
   return (
     <div className="field">
-      <h2 className="h2">{title}</h2>
+      <div className="verdict">
+        <div className={`status ${tone}`} aria-hidden="true">
+          {icon}
+        </div>
+        <h2 className="h2">{title}</h2>
+      </div>
       {lead && <p className="lead">{lead}</p>}
     </div>
   );
 }
 
+/** The clip being checked: a still frame with the kept range, and the place. */
+function ClipCard({ s, media }: { s: ClipInfo & { placePin?: { postal: string } }; media?: Media }) {
+  const range = s.trim ? `${clock(s.trim.startSec)} to ${clock(s.trim.endSec)} · ${minutes(s.trim.endSec - s.trim.startSec)}` : "";
+  return (
+    <div className="card clipcard">
+      <div className="frame">
+        {media?.poster ? (
+          <img src={media.poster} alt="" />
+        ) : media?.src ? (
+          <video src={`${media.src}#t=${s.trim?.startSec || 0.1}`} muted playsInline preload="auto" aria-hidden="true" />
+        ) : (
+          <div className="road" />
+        )}
+        {range && <span className="meta">{range}</span>}
+      </div>
+      <div className="where">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z" />
+        </svg>
+        {s.place ? (
+          <div>
+            <b>{s.place}</b>
+            {s.placePin?.postal && <span>Singapore {s.placePin.postal}</span>}
+          </div>
+        ) : (
+          <span className="none">No place added</span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function minutes(sec: number): string {
+  if (sec < 60) return `${Math.round(sec)} s`;
+  const m = Math.round(sec / 6) / 10;
+  return `${m % 1 === 0 ? m.toFixed(0) : m.toFixed(1)} min`;
+}
+
+function NextCard({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="nextcard">
+      <h3>{title}</h3>
+      <p>{children}</p>
+    </div>
+  );
+}
+
 // 5. ready
-export function ReadyScreen({ s, onContinue, onStartOver }: { s: Of<"ready">; onContinue: () => void; onStartOver: () => void }) {
+export function ReadyScreen({ s, media, onContinue, onStartOver }: { s: Of<"ready">; media?: Media; onContinue: () => void; onStartOver: () => void }) {
   const c = s.check;
   const junction = c?.junctionType.trim() ?? "";
   return (
@@ -390,31 +457,32 @@ export function ReadyScreen({ s, onContinue, onStartOver }: { s: Of<"ready">; on
           <button type="button" className="main" onClick={onContinue}>
             See why it jams
           </button>
-          <button type="button" className="textbtn accent" onClick={onStartOver}>
+          <button type="button" className="textbtn accent quiet" onClick={onStartOver}>
             Check another video
           </button>
         </>
       }
     >
-      <div className="scroll">
-        <div className="status go" aria-hidden="true">
-          &#10003;
-        </div>
+      <div className="scroll result">
+        <ClipCard s={s} media={media} />
         {c ? (
           <>
-            <Headline title="Looks good" lead={readySummary(junction, c.trafficVisible)} />
-            <ul className="card rows">
-              <CheckRow ok={junction !== ""} label="Junction" yes={junction} />
-              <CheckRow ok={c.trafficVisible} label="Traffic" yes="Clearly visible" />
-              <CheckRow ok={c.cameraStable} label="Camera" yes="Steady" />
+            <Verdict tone="go" icon={"\u2713"} title="Looks good" lead={readySummary(junction, c.trafficVisible)} />
+            <ul className="chips" aria-label="Checks">
+              <Chip ok={junction !== ""} label="Junction" yes={junction} />
+              <Chip ok={c.trafficVisible} label="Traffic" yes="clearly visible" />
+              <Chip ok={c.cameraStable} label="Camera" yes="steady" />
             </ul>
           </>
         ) : (
           <>
-            <Headline title="Looks good" />
+            <Verdict tone="go" icon={"\u2713"} title="Looks good" />
             <div className="card wait">You chose to use this clip anyway. Results may be less accurate.</div>
           </>
         )}
+        <NextCard title="Next: see why it jams">
+          Gemini watches the part you kept and points to the moments that cause the jam. About a minute.
+        </NextCard>
       </div>
     </Screen>
   );
@@ -434,7 +502,7 @@ function splitProblem(p: string): [string, string] {
 }
 
 // 6. rejected by Gemini (canOverride)
-export function RejectedScreen({ s, dispatch }: { s: Of<"rejected">; dispatch: Dispatch }) {
+export function RejectedScreen({ s, media, dispatch }: { s: Of<"rejected">; media?: Media; dispatch: Dispatch }) {
   const problems = s.check?.problems.length ? s.check.problems : [s.reason];
   return (
     <Screen
@@ -444,35 +512,41 @@ export function RejectedScreen({ s, dispatch }: { s: Of<"rejected">; dispatch: D
           <button type="button" className="main" onClick={() => dispatch({ type: "cancel" })}>
             Pick another video
           </button>
-          <button type="button" className="textbtn accent" onClick={() => dispatch({ type: "uploadAnyway" })}>
+          <button type="button" className="textbtn accent quiet" onClick={() => dispatch({ type: "uploadAnyway" })}>
             Upload anyway
           </button>
         </>
       }
     >
-      <div className="scroll">
-        <div className="status wait" aria-hidden="true">
-          !
-        </div>
-        <Headline title="This clip may not work" lead="A better clip gives a better answer." />
-        <ul className="card rows problems">
+      <div className="scroll result">
+        <ClipCard s={s} media={media} />
+        <Verdict tone="wait" icon="!" title="This clip may not work" />
+        <ul className="card problist">
           {problems.map((p) => {
             const [reason, tip] = splitProblem(p);
             return (
               <li key={p}>
-                <b>{reason}</b>
-                {tip && <span className="tip">{tip}</span>}
+                <span className="ic" aria-hidden="true">
+                  !
+                </span>
+                <div>
+                  <b>{reason}</b>
+                  {tip && <span className="tip">{tip}</span>}
+                </div>
               </li>
             );
           })}
         </ul>
+        <NextCard title="What now">
+          A better clip gives a better answer. Pick another video, or upload this one anyway and we still look for why it jams.
+        </NextCard>
       </div>
     </Screen>
   );
 }
 
 // 7. error
-export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRetry: () => void; onStartOver: () => void }) {
+export function ErrorScreen({ s, media, onRetry, onStartOver }: { s: Of<"error">; media?: Media; onRetry: () => void; onStartOver: () => void }) {
   return (
     <Screen
       title="Not finished"
@@ -482,7 +556,7 @@ export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRet
             <button type="button" className="main" onClick={onRetry}>
               Try again
             </button>
-            <button type="button" className="textbtn accent" onClick={onStartOver}>
+            <button type="button" className="textbtn accent quiet" onClick={onStartOver}>
               Start over
             </button>
           </>
@@ -493,11 +567,11 @@ export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRet
         )
       }
     >
-      <div className="scroll">
-        <div className="status stop" aria-hidden="true">
-          &#10005;
-        </div>
-        <Headline
+      <div className="scroll result">
+        {s.uploaded && <ClipCard s={s} media={media} />}
+        <Verdict
+          tone="stop"
+          icon={"\u2715"}
           title="Something went wrong on our side."
           lead={
             s.uploaded
@@ -510,32 +584,119 @@ export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRet
   );
 }
 
-/** The start screen's picture: a junction with a queue on one approach. */
-function Hero() {
+/** A traffic signal app icon; the name next to it carries the meaning. */
+function LogoMark() {
+  return (
+    <svg className="logo" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
+      <defs>
+        <radialGradient id="logo-glow">
+          <stop offset="0" stopColor="var(--accent)" stopOpacity=".7" />
+          <stop offset="1" stopColor="var(--accent)" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect className="logo-body" x=".5" y=".5" width="27" height="27" rx="7.5" fill="#16171A" />
+      <circle cx="14" cy="7" r="3" fill="#E5484D" />
+      <circle cx="14" cy="14" r="7" fill="url(#logo-glow)" />
+      <circle cx="14" cy="14" r="3" fill="var(--accent)" />
+      <circle cx="14" cy="21" r="3" fill="#2FB57A" opacity=".35" />
+    </svg>
+  );
+}
+
+const QUEUE = ["#FFB020", "#E8EAEE", "#5B7BA6", "#D9483B", "#FFB020", "#E8EAEE"];
+
+/** A car seen from above, facing right (rotate for other headings). Brake lights at the back. */
+function Car({ x, y, color, rot = 0 }: { x: number; y: number; color: string; rot?: number }) {
+  return (
+    <g transform={`translate(${x} ${y}) rotate(${rot})`}>
+      <rect x="-13" y="-7" width="26" height="14" rx="4" fill={color} />
+      <rect x="3" y="-5.5" width="6" height="11" rx="2" fill="#1B2027" opacity=".75" />
+      <rect x="-9" y="-5" width="4" height="10" rx="1.5" fill="#1B2027" opacity=".45" />
+      <circle cx="-12.5" cy="-4.5" r="1.6" fill="#FF3B30" />
+      <circle cx="-12.5" cy="4.5" r="1.6" fill="#FF3B30" />
+    </g>
+  );
+}
+
+function Zebra({ x, y, vertical }: { x: number; y: number; vertical?: boolean }) {
+  return (
+    <g fill="#fff" opacity=".55">
+      {[0, 1, 2, 3, 4, 5, 6].map((i) =>
+        vertical ? (
+          <rect key={i} x={x} y={y + 4 + i * 8} width="12" height="4" rx="1" />
+        ) : (
+          <rect key={i} x={x + 4 + i * 8} y={y} width="4" height="12" rx="1" />
+        ),
+      )}
+    </g>
+  );
+}
+
+/** The start screen's picture: a night-time junction with a queue on the west approach. */
+function JunctionHero() {
   return (
     <div className="hero" aria-hidden="true">
-      <svg viewBox="0 0 400 300">
-        <rect width="400" height="300" fill="#2b313b" />
-        <rect y="120" width="400" height="60" fill="#4a5361" />
-        <rect x="170" width="60" height="300" fill="#4a5361" />
-        <g fill="#FFB020">
-          <rect x="20" y="128" width="26" height="14" rx="3" />
-          <rect x="52" y="128" width="26" height="14" rx="3" />
-          <rect x="84" y="128" width="26" height="14" rx="3" />
-          <rect x="116" y="128" width="26" height="14" rx="3" />
-          <rect x="148" y="128" width="16" height="14" rx="3" />
+      <svg viewBox="0 0 400 260" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <linearGradient id="hero-ground" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor="#2A303A" />
+            <stop offset="1" stopColor="#1E232B" />
+          </linearGradient>
+          <radialGradient id="hero-red">
+            <stop offset="0" stopColor="#FF4D3D" stopOpacity=".55" />
+            <stop offset="1" stopColor="#FF4D3D" stopOpacity="0" />
+          </radialGradient>
+        </defs>
+        <rect width="400" height="260" fill="url(#hero-ground)" />
+        {/* roads, with a slightly lighter kerb */}
+        <g fill="#3B4350" stroke="#4C5564" strokeWidth="2">
+          <rect x="-4" y="100" width="408" height="64" rx="0" />
+          <rect x="216" y="-4" width="64" height="268" rx="0" />
         </g>
-        <g fill="#cfd3da">
-          <rect x="250" y="158" width="26" height="14" rx="3" />
-          <rect x="330" y="158" width="26" height="14" rx="3" />
-          <rect x="178" y="20" width="14" height="26" rx="3" />
-          <rect x="208" y="230" width="14" height="26" rx="3" />
+        <rect x="217" y="101" width="62" height="62" fill="#3B4350" />
+        {/* centre lines */}
+        <g stroke="#fff" strokeOpacity=".5" strokeWidth="2" strokeDasharray="10 8">
+          <line x1="0" y1="132" x2="196" y2="132" />
+          <line x1="300" y1="132" x2="400" y2="132" />
+          <line x1="248" y1="0" x2="248" y2="80" />
+          <line x1="248" y1="184" x2="248" y2="260" />
         </g>
-        <circle cx="245" cy="105" r="9" fill="#C8321F" />
-        <text x="20" y="40" fill="#fff" fontSize="20" fontWeight="700" fontFamily="system-ui">
-          Every day, 6 to 7 pm
-        </text>
+        {/* stop lines and zebras on all four arms */}
+        <g fill="#fff" opacity=".8">
+          <rect x="194" y="133" width="3" height="30" />
+          <rect x="299" y="101" width="3" height="31" />
+          <rect x="217" y="78" width="31" height="3" />
+          <rect x="249" y="183" width="30" height="3" />
+        </g>
+        <Zebra x={200} y={101} vertical />
+        <Zebra x={284} y={101} vertical />
+        <Zebra x={216} y={84} />
+        <Zebra x={216} y={168} />
+        {/* the queue: the story */}
+        {QUEUE.map((c, i) => (
+          <Car key={i} x={176 - i * 32} y={148} color={c} />
+        ))}
+        {/* east-bound lane flows away */}
+        <Car x={350} y={116} color="#E8EAEE" rot={180} />
+        {/* north-south traffic crossing on green */}
+        <g className="hero-ns">
+          <Car x={264} y={30} color="#E8EAEE" rot={90} />
+          <Car x={264} y={-100} color="#5B7BA6" rot={90} />
+        </g>
+        <g className="hero-ns slow">
+          <Car x={232} y={240} color="#FFB020" rot={-90} />
+        </g>
+        {/* signal head at the north-east corner, red lit */}
+        <circle cx="300" cy="72" r="26" fill="url(#hero-red)" />
+        <rect x="292" y="52" width="16" height="40" rx="5" fill="#111418" stroke="#4C5564" />
+        <circle cx="300" cy="62" r="4.5" fill="#FF4D3D" />
+        <circle cx="300" cy="72" r="4.5" fill="#5A4A1E" />
+        <circle cx="300" cy="82" r="4.5" fill="#1E4434" />
       </svg>
+      <span className="hero-badge">
+        <i />
+        Every day, 6 to 7 pm
+      </span>
     </div>
   );
 }
