@@ -122,13 +122,14 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
   for (const r of typicalRows) for (const [to, v] of r.through) left.set(to, left.get(to)! - v);
   const room = new Map([...left].map(([to, v]) => [to, Math.max(0, v)]));
 
-  const trips = new Map<string, Demand[number]>();
+  const trips = new Map<NodeId, Map<NodeId, Demand[number]>>();
   const add = (from: NodeId, to: NodeId, vph: number) => {
     if (!(vph > 0)) return;
-    const key = `${from}>${to}`;
-    const row = trips.get(key) ?? { from, to, vph: 0 };
+    const byExit = trips.get(from) ?? new Map<NodeId, Demand[number]>();
+    trips.set(from, byExit);
+    const row = byExit.get(to) ?? { from, to, vph: 0 };
     row.vph += vph;
-    trips.set(key, row);
+    byExit.set(to, row);
   };
   for (const r of rows) for (const [to, v] of r.through) add(r.id, to, v);
 
@@ -143,7 +144,7 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
     for (const to of r.targets) add(r.id, to, sum > 0 ? (rest * typical.get(to)!) / sum : rest / r.targets.length);
   }
   allocate(typicalRows.filter((r) => r.rest > 0), room, add);
-  return [...trips.values()];
+  return [...trips.values()].flatMap((byExit) => [...byExit.values()]);
 }
 
 /**
@@ -154,15 +155,18 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
  * to an exit with room, so every trip that can fit does. Lowers room; returns what each entry could not send.
  */
 function allocate(
-  rows: { id: NodeId; rest: number; targets: NodeId[] }[],
+  given: { id: NodeId; rest: number; targets: NodeId[] }[],
   room: Map<NodeId, number>,
   add: (from: NodeId, to: NodeId, vph: number) => void,
 ): Map<NodeId, number> {
   const EPS = 1e-9;
+  // A fixed order, so the result does not depend on the order entries and exits are listed in.
+  const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  const rows = given.map((r) => ({ ...r, targets: [...r.targets].sort(byName) })).sort((a, b) => byName(a.id, b.id));
   const remaining = new Map(rows.map((r) => [r.id, r.rest]));
-  const sent = new Map<string, number>();
-  const key = (from: NodeId, to: NodeId) => `${from}>${to}`;
-  const move = (from: NodeId, to: NodeId, v: number) => sent.set(key(from, to), (sent.get(key(from, to)) ?? 0) + v);
+  const sent = new Map<NodeId, Map<NodeId, number>>(rows.map((r) => [r.id, new Map()]));
+  const sentAt = (from: NodeId, to: NodeId) => sent.get(from)!.get(to) ?? 0;
+  const move = (from: NodeId, to: NodeId, v: number) => sent.get(from)!.set(to, sentAt(from, to) + v);
 
   for (let round = 0; round < ALLOCATION_ROUNDS; round++) {
     const offers = rows.map((r) => {
@@ -189,24 +193,27 @@ function allocate(
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const start of rows) {
     while (remaining.get(start.id)! > EPS) {
-      const cameFrom = new Map<NodeId, { row: NodeId; prevExit: NodeId | null }>();
+      // exitReachedBy: the entry whose trips would move to this exit. rowReleases: the exit an entry would
+      // move its trips away from.
+      const exitReachedBy = new Map<NodeId, NodeId>();
+      const rowReleases = new Map<NodeId, NodeId>();
       const seenRows = new Set([start.id]);
-      const queue: { row: NodeId; prevExit: NodeId | null }[] = [{ row: start.id, prevExit: null }];
+      const queue: NodeId[] = [start.id];
       let end: NodeId | null = null;
       while (queue.length && end === null) {
-        const { row } = queue.shift()!;
+        const row = queue.shift()!;
         for (const to of byId.get(row)!.targets) {
-          if (cameFrom.has(to)) continue;
-          cameFrom.set(to, { row, prevExit: null });
+          if (exitReachedBy.has(to)) continue;
+          exitReachedBy.set(to, row);
           if (room.get(to)! > EPS) {
             end = to;
             break;
           }
           for (const other of rows) {
-            if (seenRows.has(other.id) || !((sent.get(key(other.id, to)) ?? 0) > EPS)) continue;
+            if (seenRows.has(other.id) || !(sentAt(other.id, to) > EPS)) continue;
             seenRows.add(other.id);
-            queue.push({ row: other.id, prevExit: to });
-            cameFrom.set(`row:${other.id}`, { row: other.id, prevExit: to });
+            rowReleases.set(other.id, to);
+            queue.push(other.id);
           }
         }
       }
@@ -215,14 +222,14 @@ function allocate(
       const chain: { row: NodeId; to: NodeId; release: NodeId | null }[] = [];
       let exit: NodeId = end;
       for (;;) {
-        const { row } = cameFrom.get(exit)!;
-        const release = row === start.id ? null : cameFrom.get(`row:${row}`)!.prevExit;
+        const row = exitReachedBy.get(exit)!;
+        const release = row === start.id ? null : rowReleases.get(row)!;
         chain.push({ row, to: exit, release });
         if (release === null) break;
         exit = release;
       }
       let amount = Math.min(remaining.get(start.id)!, room.get(end)!);
-      for (const c of chain) if (c.release !== null) amount = Math.min(amount, sent.get(key(c.row, c.release))!);
+      for (const c of chain) if (c.release !== null) amount = Math.min(amount, sentAt(c.row, c.release));
       if (!(amount > EPS)) break;
       for (const c of chain) {
         move(c.row, c.to, amount);
@@ -233,10 +240,7 @@ function allocate(
     }
   }
 
-  for (const [k, v] of sent) {
-    const [from, to] = k.split(">");
-    add(from, to, v);
-  }
+  for (const [from, byExit] of sent) for (const [to, v] of byExit) add(from, to, v);
   return remaining;
 }
 

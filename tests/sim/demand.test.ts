@@ -323,6 +323,35 @@ describe("estimateDemand exit budgets", () => {
     expect(forward.XX + forward.YY).toBeCloseTo(352.8, 6);
   });
 
+  it("gives the same exit totals whichever of two reroutes comes first", () => {
+    // A reaches only X (budget 180); B reaches X and Y, C reaches X and Z (budgets 360). 177.84 vph observed
+    // at each entry, so all of it fits.
+    const C = far("C", 1.315, 103.7605); const ZZ = far("ZZ", 1.3155, 103.7695);
+    const wide = (id: string, a: RoadNode, b: RoadNode) => road(id, a, b, { roadType: "residential", lanes: 2, capacityPerLaneVph: 1200 });
+    const net = (entries: string[]): Network => ({
+      nodes: [A, B, C, J, XX, YY, ZZ],
+      links: [res("A-J", A, J), res("B-J", B, J), res("C-J", C, J), res("J-XX", J, XX), wide("J-YY", J, YY), wide("J-ZZ", J, ZZ)],
+      bannedTurns: [{ from: "A-J", to: "J-YY" }, { from: "A-J", to: "J-ZZ" }, { from: "B-J", to: "J-ZZ" }, { from: "C-J", to: "J-YY" }],
+      entries, exits: ["XX", "YY", "ZZ"],
+    });
+    const speedsKmh = { "A-J": 58.8, "B-J": 58.8, "C-J": 58.8 };
+    const totals = (d: Demand) => Object.fromEntries(["XX", "YY", "ZZ"].map((to) => [to, d.filter((r) => r.to === to).reduce((s, r) => s + r.vph, 0)]));
+    const one = totals(estimateDemand(net(["A", "B", "C"]), { hour: 18, speedsKmh }));
+    const other = totals(estimateDemand(net(["A", "C", "B"]), { hour: 18, speedsKmh }));
+    for (const to of ["XX", "YY", "ZZ"]) expect(one[to], to).toBeCloseTo(other[to], 9);
+    expect(one.XX + one.YY + one.ZZ).toBeCloseTo(3 * 176.4, 6);
+  });
+
+  it("keeps node ids with any characters intact", () => {
+    const odd = far("a>b", 1.312, 103.761);
+    const net: Network = {
+      nodes: [odd, J, XX],
+      links: [res("odd-J", odd, J), res("J-XX", J, XX)],
+      bannedTurns: [], entries: ["a>b"], exits: ["XX"],
+    };
+    expect(estimateDemand(net, { hour: 18 })).toEqual([{ from: "a>b", to: "XX", vph: 180 }]);
+  });
+
   it("copes with a same-name exit that observed traffic has filled, sending the rest where there is room", () => {
     // X1 is observed (3375) and fills M (budget 2800). R is a residential street also called Expressway,
     // so it asks M for no through trips; it and X1's other trips go to Z.
