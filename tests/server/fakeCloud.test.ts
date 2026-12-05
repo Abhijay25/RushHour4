@@ -47,8 +47,8 @@ describe("fake storage JSON", () => {
   });
 
   it("a writer that loses the create always reads the winner's complete JSON", async () => {
-    const big = (n: number) => ({ n, pad: "x".repeat(64 * 1024) });
-    for (let i = 0; i < 50; i++) {
+    const big = (n: number) => ({ n, pad: "x".repeat(8 * 1024 * 1024) });
+    for (let i = 0; i < 10; i++) {
       const path = `uploads/race/diagnosis-${i}.json`;
       const results = await Promise.all([1, 2, 3].map(async (n) => {
         const won = await storage.createJson(path, big(n));
