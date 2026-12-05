@@ -53,6 +53,17 @@ export function createFakeStorage(dir: string): FakeStorage {
       if (!(await exists(full))) return null;
       return JSON.parse(await readFile(full, "utf8")) as T;
     },
+    async createJson(path, data) {
+      const full = fileFor(path);
+      await mkdir(dirname(full), { recursive: true });
+      try {
+        await writeFile(full, JSON.stringify(data), { flag: "wx" });
+        return true;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+        throw err;
+      }
+    },
     async list(prefix) {
       // Objects live in folders, so read the folder the prefix ends in and match the rest.
       const folder = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : "";

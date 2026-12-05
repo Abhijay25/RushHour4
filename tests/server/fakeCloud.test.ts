@@ -40,6 +40,12 @@ describe("fake storage JSON", () => {
     expect(await storage.list("boxes/")).toEqual([]);
   });
 
+  it("creates an object only when nothing is there yet", async () => {
+    expect(await storage.createJson("uploads/a/diagnosis-k.json", { n: 1 })).toBe(true);
+    expect(await storage.createJson("uploads/a/diagnosis-k.json", { n: 2 })).toBe(false);
+    expect(await storage.readJson("uploads/a/diagnosis-k.json")).toEqual({ n: 1 });
+  });
+
   it("refuses paths that leave its folder", async () => {
     await expect(storage.writeJson("../escape.json", {})).rejects.toThrow();
   });

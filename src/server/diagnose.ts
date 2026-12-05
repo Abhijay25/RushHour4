@@ -241,8 +241,11 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
     // The model's text can repeat the commuter's note or voice note, so it stays out of the logs.
     if (!parsed) throw new DiagnoseFailure("malformed_answer");
     const diagnosis = keepInTrim(parsed, check.startSec, check.endSec);
-    await storage.writeJson(diagnosisPath(id, key), diagnosis);
-    return diagnosis;
+    // Another instance may have diagnosed the same check meanwhile; the first saved answer wins everywhere.
+    if (await storage.createJson(diagnosisPath(id, key), diagnosis)) return diagnosis;
+    const winner = await storage.readJson<Diagnosis>(diagnosisPath(id, key));
+    if (!winner) throw new DiagnoseFailure("lost_saved_answer");
+    return winner;
   }
 
   app.post<{ Params: { id: string } }>("/api/uploads/:id/diagnose", async (req, reply) => {

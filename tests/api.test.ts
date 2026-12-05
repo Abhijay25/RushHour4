@@ -20,6 +20,7 @@ function fakeDeps(): Deps & { objects: Map<string, unknown> } {
       exists: vi.fn(async (path: string) => objects.has(path)),
       writeJson: vi.fn(async (path: string, data: unknown) => void objects.set(path, data)),
       readJson: vi.fn(async (path: string) => (objects.has(path) ? objects.get(path) : null)) as Deps["storage"]["readJson"],
+      createJson: vi.fn(async (p: string, d: unknown) => (objects.has(p) ? false : (objects.set(p, structuredClone(d)), true))),
       list: vi.fn(async (prefix: string) => [...objects.keys()].filter((k) => k.startsWith(prefix))),
       gsUri: (path: string) => `gs://bucket/${path}`,
     },

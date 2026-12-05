@@ -118,6 +118,7 @@ function memoryStorage(): Deps["storage"] & { files: Map<string, unknown> } {
       files.set(p, JSON.parse(JSON.stringify(data)));
     }),
     readJson: vi.fn(async (p: string) => (files.has(p) ? structuredClone(files.get(p)) : null)) as Deps["storage"]["readJson"],
+    createJson: vi.fn(async (p: string, d: unknown) => (files.has(p) ? false : (files.set(p, structuredClone(d)), true))),
     list: vi.fn(async (prefix: string) => [...files.keys()].filter((k) => k.startsWith(prefix))),
     gsUri: (p: string) => `gs://bucket/${p}`,
   };

@@ -36,6 +36,7 @@ function memory() {
     exists: vi.fn(async (p: string) => files.has(p)),
     writeJson: vi.fn(async (p: string, d: unknown) => void files.set(p, structuredClone(d))),
     readJson: vi.fn(async (p: string) => (files.has(p) ? structuredClone(files.get(p)) : null)) as Deps["storage"]["readJson"],
+    createJson: vi.fn(async (p: string, d: unknown) => (files.has(p) ? false : (files.set(p, structuredClone(d)), true))),
     list: vi.fn(async (prefix: string) => [...files.keys()].filter((k) => k.startsWith(prefix))),
     gsUri: (p: string) => `gs://bucket/${p}`,
   };
@@ -193,5 +194,36 @@ describe("GET /api/reports", () => {
     m.storage.writeJson = vi.fn(async (p: string, d: unknown) => (p.startsWith("reports/") ? Promise.reject(new Error("gcs")) : write(p, d)));
     const res = await app(m).inject({ method: "POST", url: `/api/uploads/${A}/diagnose` });
     expect(res.statusCode).toBe(200);
+  });
+});
+
+describe("two instances diagnosing the same check at once", () => {
+  it("both use the first saved answer, so the listed summary and the stored turn counts agree", async () => {
+    const m = memory();
+    m.files.set(`uploads/${A}/meta.json`, { videoPath: `uploads/${A}/video.mp4`, videoMimeType: "video/mp4", durationSec: 252 });
+    m.files.set(`uploads/${A}/check.json`, check(1.314, 103.764));
+    const answer = (summary: string, n: number) => JSON.stringify({ ...diagnosis(summary), turnCounts: [{ approach: "x", left: n, straight: n, right: n, perMinutes: 3 }] });
+    let releaseSlow: (t: string) => void = () => {};
+    const make = (diagnose: () => Promise<string>) =>
+      buildApp({
+        storage: m.storage,
+        gemini: { checkVideo: vi.fn() },
+        diagnoser: { diagnose: vi.fn(diagnose) },
+        sampleVideo: { path: "samples/junction.mp4", mimeType: "video/mp4", durationSec: 180 },
+      });
+    const slowApp = make(() => new Promise((r) => (releaseSlow = r)));
+    const fastApp = make(async () => answer("fast", 1));
+
+    const slow = slowApp.inject({ method: "POST", url: `/api/uploads/${A}/diagnose` });
+    await vi.waitFor(() => expect(m.storage.readJson).toHaveBeenCalledWith(diagnosisPath(A, checkKey(check(1.314, 103.764)))));
+    const fast = await fastApp.inject({ method: "POST", url: `/api/uploads/${A}/diagnose` });
+    releaseSlow(answer("slow", 99));
+    const late = await slow;
+
+    expect(fast.json().summary).toBe("fast");
+    expect(late.json().summary).toBe("fast");
+    const stored = m.files.get(diagnosisPath(A, checkKey(check(1.314, 103.764)))) as Diagnosis;
+    expect(stored.turnCounts[0].left).toBe(1);
+    expect((await findReports(m.storage, CLEMENTI)).map((r) => r.summary)).toEqual(["fast"]);
   });
 });

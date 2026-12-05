@@ -21,6 +21,7 @@ function app(places?: PlaceSearch) {
       exists: vi.fn(async () => false),
       writeJson: vi.fn(),
       readJson: vi.fn(async () => null) as Deps["storage"]["readJson"],
+      createJson: vi.fn(async () => true),
       list: vi.fn(async () => []),
       gsUri: (p: string) => `gs://bucket/${p}`,
     },
