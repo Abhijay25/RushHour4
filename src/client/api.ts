@@ -162,6 +162,7 @@ export async function retryCheck(args: {
   note: string;
   place: string;
   dispatch: (a: Action) => void;
+  signal?: AbortSignal;
 }): Promise<void> {
-  await requestCheck(args, args.dispatch);
+  await requestCheck(args, args.dispatch, args.signal);
 }

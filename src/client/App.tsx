@@ -102,6 +102,8 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
 
   const check = (id: number, uploadId: string, s: CheckInput) => {
     const dispatch = dispatchFor(id);
+    const controller = new AbortController();
+    abort.current = controller;
     retryCheck({
       uploadId,
       startSec: s.trim?.startSec ?? 0,
@@ -109,7 +111,10 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
       note: s.note ?? "",
       place: s.place ?? "",
       dispatch,
-    }).catch(() => dispatch({ type: "checkFailed", message: CHECK_FAILED }));
+      signal: controller.signal,
+    }).catch(() => {
+      if (!controller.signal.aborted) dispatch({ type: "checkFailed", message: CHECK_FAILED });
+    });
   };
 
   const upload = () => {
@@ -163,7 +168,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
           case "checking":
             return <CheckingScreen s={state} poster={media.poster} onCancel={cancel} />;
           case "ready":
-            return <ReadyScreen s={state} />;
+            return <ReadyScreen s={state} onStartOver={cancel} />;
           case "rejected":
             return state.canOverride ? (
               <RejectedScreen s={state} dispatch={(a) => (a.type === "cancel" ? cancel() : rawDispatch(a))} />

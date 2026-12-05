@@ -12,6 +12,11 @@ export function moveHandle(trim: Trim, handle: Handle, toSec: number, durationSe
   return { ...trim, endSec: Math.min(durationSec, Math.max(sec, trim.startSec + LIMITS.minSec)) };
 }
 
+/** Which handle a press at this second grabs: the nearer one, so close handles split the space between them. */
+export function pickHandle(sec: number, trim: Trim): Handle {
+  return sec <= (trim.startSec + trim.endSec) / 2 ? "start" : "end";
+}
+
 /** 252 -> "4:12" */
 export function clock(sec: number): string {
   const s = Math.max(0, Math.round(sec));

@@ -1,6 +1,6 @@
 import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { LIMITS } from "../../shared/validation";
-import { clock, moveHandle, spokenTime, type Handle, type Trim } from "./trim";
+import { clock, moveHandle, pickHandle, spokenTime, type Handle, type Trim } from "./trim";
 
 type Props = {
   durationSec: number;
@@ -30,9 +30,13 @@ export function TrimSlider({ durationSec, trim, tooLong, onChange }: Props) {
     return ((clientX - box.left) / box.width) * durationSec;
   };
 
-  const onPointerDown = (handle: Handle) => (e: PointerEvent<HTMLButtonElement>) => {
-    dragging.current = handle;
+  // The track picks the handle from where the press is, not from which button got it:
+  // at the minimum gap the two 48px hit areas overlap and End's would win.
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    const which = pickHandle(secAt(e.clientX), trim);
+    dragging.current = which;
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    e.currentTarget.querySelector<HTMLElement>(`[aria-label="${which === "start" ? "Start" : "End"}"]`)?.focus();
   };
   const onPointerMove = (e: PointerEvent) => {
     if (dragging.current) onChange(moveHandle(trim, dragging.current, secAt(e.clientX), durationSec));
@@ -53,10 +57,6 @@ export function TrimSlider({ durationSec, trim, tooLong, onChange }: Props) {
       aria-valuenow={sec}
       aria-valuetext={spokenTime(sec)}
       onKeyDown={onKeyDown(which)}
-      onPointerDown={onPointerDown(which)}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
     />
   );
 
@@ -71,7 +71,16 @@ export function TrimSlider({ durationSec, trim, tooLong, onChange }: Props) {
           {clock(startSec)} to {clock(endSec)} ({clock(endSec - startSec)})
         </b>
       </div>
-      <div className="trim" role="group" aria-labelledby="trim-l" ref={track}>
+      <div
+        className="trim"
+        role="group"
+        aria-labelledby="trim-l"
+        ref={track}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
         <div className="out" style={{ left: 0, width: pct(startSec) }} />
         <div className="out" style={{ right: 0, width: `calc(100% - ${pct(endSec)})` } as CSSProperties} />
         <div className={tooLong ? "keep bad" : "keep"} style={{ left: pct(startSec), width: pct(endSec - startSec) }} />
