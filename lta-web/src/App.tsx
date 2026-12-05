@@ -7,6 +7,7 @@ import type {
   BasemapStyle,
   BboxAnalysisResponse,
   BoundingBox,
+  CommuterReport,
   TrafficGridResponse,
   TrafficSnapshot,
 } from './types/map';
@@ -23,8 +24,22 @@ export default function App() {
 
   const [snapshots, setSnapshots] = useState<TrafficSnapshot[]>([]);
   const [gridData, setGridData] = useState<TrafficGridResponse | null>(null);
+  const [reports, setReports] = useState<CommuterReport[]>([]);
   const [loadingHeatmap, setLoadingHeatmap] = useState(true);
   const [refreshingLive, setRefreshingLive] = useState(false);
+
+  const loadReports = useCallback(async () => {
+    try {
+      const res = await fetch('/api/reports?bbox=103.58,1.21,104.08,1.49');
+      if (!res.ok) return;
+      const data = (await res.json()) as { reports?: CommuterReport[] };
+      if (Array.isArray(data.reports)) {
+        setReports(data.reports);
+      }
+    } catch {
+      // Teammate's Node server (port 8080) may not be running locally yet
+    }
+  }, []);
 
   const loadSnapshots = useCallback(async () => {
     try {
@@ -56,8 +71,9 @@ export default function App() {
     (async () => {
       await loadGrid();
       await loadSnapshots();
+      await loadReports();
     })();
-  }, [loadGrid, loadSnapshots]);
+  }, [loadGrid, loadSnapshots, loadReports]);
 
   const handleRefreshLive = async () => {
     setRefreshingLive(true);
@@ -109,6 +125,16 @@ export default function App() {
     }
   };
 
+  const reportsInBoxCount = selectedBox
+    ? reports.filter(
+        (r) =>
+          r.lng >= selectedBox.minLng &&
+          r.lng <= selectedBox.maxLng &&
+          r.lat >= selectedBox.minLat &&
+          r.lat <= selectedBox.maxLat
+      ).length
+    : 0;
+
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
       <TopBar
@@ -123,6 +149,7 @@ export default function App() {
           <MapCanvas
             basemapStyle={basemapStyle}
             gridData={gridData}
+            reports={reports}
             activeSnapshotId={gridData?.snapshot?.snapshot_id ?? null}
             isSelectingBox={isSelectingBox}
             selectedBox={selectedBox}
@@ -135,6 +162,7 @@ export default function App() {
           <RightPanel
             isSelectingBox={isSelectingBox}
             selectedBox={selectedBox}
+            reportsInBoxCount={reportsInBoxCount}
             onToggleSelectBox={() => setIsSelectingBox((prev) => !prev)}
             onClearBox={() => {
               setSelectedBox(null);

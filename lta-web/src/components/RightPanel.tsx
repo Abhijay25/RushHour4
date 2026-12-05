@@ -14,6 +14,7 @@ import type { BboxAnalysisResponse, BoundingBox, TrafficSnapshot } from '../type
 interface RightPanelProps {
   isSelectingBox: boolean;
   selectedBox: BoundingBox | null;
+  reportsInBoxCount: number;
   onToggleSelectBox: () => void;
   onClearBox: () => void;
   onAnalyzeBox: () => void;
@@ -111,6 +112,7 @@ function renderSimpleMarkdown(md: string) {
 export function RightPanel({
   isSelectingBox,
   selectedBox,
+  reportsInBoxCount,
   onToggleSelectBox,
   onClearBox,
   onAnalyzeBox,
@@ -177,13 +179,20 @@ export function RightPanel({
         </button>
 
         {selectedBox && (
-          <div className="mt-2.5 flex items-center justify-between rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 font-mono text-[10px] text-slate-300">
-            <span>
-              SW {selectedBox.minLat.toFixed(4)}, {selectedBox.minLng.toFixed(4)}
-            </span>
-            <span>
-              NE {selectedBox.maxLat.toFixed(4)}, {selectedBox.maxLng.toFixed(4)}
-            </span>
+          <div className="mt-2.5 space-y-1.5">
+            <div className="flex items-center justify-between rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 font-mono text-[10px] text-slate-300">
+              <span>
+                SW {selectedBox.minLat.toFixed(4)}, {selectedBox.minLng.toFixed(4)}
+              </span>
+              <span>
+                NE {selectedBox.maxLat.toFixed(4)}, {selectedBox.maxLng.toFixed(4)}
+              </span>
+            </div>
+            {reportsInBoxCount > 0 && (
+              <div className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300">
+                {reportsInBoxCount} commuter report{reportsInBoxCount === 1 ? '' : 's'} inside box
+              </div>
+            )}
           </div>
         )}
       </div>

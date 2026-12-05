@@ -262,24 +262,27 @@ def generate_gemini_advisory(
         f"```json\n{json.dumps(payload, indent=2)}\n```"
     )
 
-    model_name = "gemini-2.5-flash"
-    try:
-        response = client.models.generate_content(
-            model=model_name,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=LTA_SYSTEM_PROMPT,
-                temperature=0.3,
-            ),
-        )
-        text = (response.text or "").strip()
-        if text:
-            return text, model_name
-    except Exception as exc:
-        fallback = _build_fallback_advisory(report, area_context)
-        return f"{fallback}\n\n*(Gemini API fallback triggered: {exc})*", "math-only-fallback"
+    candidate_models = ["gemini-4-hydrogen", "gemini-flash-latest", "gemini-2.5-flash"]
+    last_exc: Exception | None = None
+    for model_name in candidate_models:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=LTA_SYSTEM_PROMPT,
+                    temperature=0.3,
+                ),
+            )
+            text = (response.text or "").strip()
+            if text:
+                return text, model_name
+        except Exception as exc:
+            last_exc = exc
+            continue
 
-    return _build_fallback_advisory(report, area_context), "math-only-fallback"
+    fallback = _build_fallback_advisory(report, area_context)
+    return f"{fallback}\n\n*(Gemini API fallback triggered: {last_exc})*", "math-only-fallback"
 
 
 def _build_fallback_advisory(report: RedesignReport, area_context: dict[str, Any]) -> str:

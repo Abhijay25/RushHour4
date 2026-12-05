@@ -7,11 +7,17 @@ import {
   SINGAPORE_MAX_BOUNDS,
 } from '../constants/map';
 import { renderCfdAveragedRaster, SG_RASTER_COORDINATES } from '../utils/cfdHeatmap';
-import type { BasemapStyle, BoundingBox, TrafficGridResponse } from '../types/map';
+import type {
+  BasemapStyle,
+  BoundingBox,
+  CommuterReport,
+  TrafficGridResponse,
+} from '../types/map';
 
 interface MapCanvasProps {
   basemapStyle: BasemapStyle;
   gridData: TrafficGridResponse | null;
+  reports: CommuterReport[];
   activeSnapshotId: string | null;
   isSelectingBox: boolean;
   selectedBox: BoundingBox | null;
@@ -23,6 +29,10 @@ const CFD_RASTER_LAYER_ID = 'traffic-cfd-raster-layer';
 
 const ROADS_SOURCE_ID = 'traffic-viewport-roads-source';
 const ROADS_LINE_LAYER_ID = 'traffic-viewport-roads-line';
+
+const REPORTS_SOURCE_ID = 'commuter-reports-source';
+const REPORTS_HALO_LAYER_ID = 'commuter-reports-halo';
+const REPORTS_PIN_LAYER_ID = 'commuter-reports-pin';
 
 const BBOX_SOURCE_ID = 'selection-bbox-source';
 const BBOX_FILL_LAYER_ID = 'selection-bbox-fill';
@@ -138,6 +148,59 @@ function ensureTrafficLayers(
   }
 }
 
+function reportsToGeoJSON(reports: CommuterReport[]): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: reports.map((r) => ({
+      type: 'Feature',
+      properties: {
+        uploadId: r.uploadId,
+        label: r.label,
+        summary: r.summary,
+        createdAt: r.createdAt,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [r.lng, r.lat],
+      },
+    })),
+  };
+}
+
+function ensureReportsLayers(map: maplibregl.Map, reports: CommuterReport[]) {
+  if (!map.getSource(REPORTS_SOURCE_ID)) {
+    map.addSource(REPORTS_SOURCE_ID, {
+      type: 'geojson',
+      data: reportsToGeoJSON(reports),
+    });
+  }
+  if (!map.getLayer(REPORTS_HALO_LAYER_ID)) {
+    map.addLayer({
+      id: REPORTS_HALO_LAYER_ID,
+      type: 'circle',
+      source: REPORTS_SOURCE_ID,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 9, 15, 14],
+        'circle-color': '#22d3ee',
+        'circle-opacity': 0.28,
+      },
+    });
+  }
+  if (!map.getLayer(REPORTS_PIN_LAYER_ID)) {
+    map.addLayer({
+      id: REPORTS_PIN_LAYER_ID,
+      type: 'circle',
+      source: REPORTS_SOURCE_ID,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 4.5, 15, 6.5],
+        'circle-color': '#06b6d4',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2,
+      },
+    });
+  }
+}
+
 function ensureSelectionLayers(map: maplibregl.Map, box: BoundingBox | null) {
   if (!map.getSource(BBOX_SOURCE_ID)) {
     map.addSource(BBOX_SOURCE_ID, {
@@ -182,6 +245,7 @@ function congestionLabel(score: number): { text: string; color: string } {
 export function MapCanvas({
   basemapStyle,
   gridData,
+  reports,
   activeSnapshotId,
   isSelectingBox,
   selectedBox,
@@ -197,6 +261,8 @@ export function MapCanvas({
   rasterUrlRef.current = rasterUrl;
 
   const roadsGeoJsonRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
+  const reportsRef = useRef<CommuterReport[]>(reports);
+  reportsRef.current = reports;
   const snapshotIdRef = useRef<string | null>(activeSnapshotId);
   snapshotIdRef.current = activeSnapshotId;
 
@@ -283,6 +349,7 @@ export function MapCanvas({
 
     map.on('style.load', () => {
       ensureTrafficLayers(map, rasterUrlRef.current, roadsGeoJsonRef.current);
+      ensureReportsLayers(map, reportsRef.current);
       ensureSelectionLayers(map, selectedBoxRef.current);
       fetchViewportRoads(map);
     });
@@ -334,6 +401,35 @@ export function MapCanvas({
       popup.remove();
     });
 
+    map.on('mousemove', REPORTS_PIN_LAYER_ID, (e) => {
+      if (isSelectingRef.current) {
+        popup.remove();
+        return;
+      }
+      const feature = e.features?.[0];
+      if (!feature || !feature.properties) return;
+
+      map.getCanvas().style.cursor = 'pointer';
+      const p = feature.properties as Record<string, string>;
+      popup
+        .setLngLat(e.lngLat)
+        .setHTML(
+          `<div style="font-family:ui-sans-serif,system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:8px 10px;border-radius:8px;border:1px solid #06b6d4;font-size:11px;max-width:220px;">
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:#22d3ee;margin-bottom:2px;">Commuter Report</div>
+            <div style="font-weight:600;color:#f8fafc;margin-bottom:4px;">${p.label || 'Traffic Incident'}</div>
+            <div style="color:#cbd5e1;line-height:1.4;">${p.summary || ''}</div>
+          </div>`
+        )
+        .addTo(map);
+    });
+
+    map.on('mouseleave', REPORTS_PIN_LAYER_ID, () => {
+      if (!isSelectingRef.current) {
+        map.getCanvas().style.cursor = '';
+      }
+      popup.remove();
+    });
+
     mapRef.current = map;
 
     return () => {
@@ -362,6 +458,15 @@ export function MapCanvas({
     imgSource?.updateImage({ url: rasterUrl, coordinates: SG_RASTER_COORDINATES });
     fetchViewportRoads(map);
   }, [rasterUrl, activeSnapshotId]);
+
+  // Update commuter report pins GeoJSON
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    ensureReportsLayers(map, reports);
+    const source = map.getSource(REPORTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    source?.setData(reportsToGeoJSON(reports));
+  }, [reports]);
 
   // Update selection box GeoJSON
   useEffect(() => {

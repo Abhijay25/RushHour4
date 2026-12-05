@@ -90,3 +90,12 @@ export interface BboxAnalysisResponse {
   advisory_markdown: string;
   model_used: string;
 }
+
+export interface CommuterReport {
+  uploadId: string;
+  label: string;
+  lat: number;
+  lng: number;
+  summary: string;
+  createdAt: string;
+}
