@@ -1,0 +1,281 @@
+import type { Link, Network, NodeId, RoadNode, Turn } from "./network";
+
+export type BBox = { south: number; west: number; north: number; east: number };
+
+type Tags = Record<string, string>;
+export type OverpassElement =
+  | { type: "node"; id: number; lat: number; lon: number; tags?: Tags }
+  | { type: "way"; id: number; nodes: number[]; tags?: Tags }
+  | { type: "relation"; id: number; members: { type: string; ref: number; role: string }[]; tags?: Tags };
+export type OverpassJson = { elements: OverpassElement[] };
+
+type RoadType = "motorway" | "trunk" | "primary" | "secondary" | "tertiary" | "unclassified" | "residential";
+const ROAD_TYPES: Record<RoadType, { lanes: number; speedKmh: number; capacityPerLaneVph: number }> = {
+  motorway: { lanes: 3, speedKmh: 90, capacityPerLaneVph: 2000 },
+  trunk: { lanes: 3, speedKmh: 70, capacityPerLaneVph: 2000 },
+  primary: { lanes: 2, speedKmh: 60, capacityPerLaneVph: 1800 },
+  secondary: { lanes: 2, speedKmh: 50, capacityPerLaneVph: 1800 },
+  tertiary: { lanes: 1, speedKmh: 50, capacityPerLaneVph: 1200 },
+  unclassified: { lanes: 1, speedKmh: 40, capacityPerLaneVph: 1200 },
+  residential: { lanes: 1, speedKmh: 40, capacityPerLaneVph: 1200 },
+};
+const LINK_ROAD_LANES = 1;
+const SIGNAL_RADIUS_M = 30;
+export const DEFAULT_GREEN_SHARE = 0.45;
+
+type Point = { lat: number; lng: number };
+
+export function distanceM(a: Point, b: Point): number {
+  const r = 6371008.8;
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLng = (b.lng - a.lng) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+function roadType(tags: Tags): { type: RoadType; isLinkRoad: boolean } | null {
+  const m = /^(motorway|trunk|primary|secondary|tertiary|unclassified|residential)(_link)?$/.exec(tags.highway ?? "");
+  if (!m) return null;
+  if (tags.access === "private" || tags.access === "no") return null;
+  return { type: m[1] as RoadType, isLinkRoad: Boolean(m[2]) };
+}
+
+/** "forward", "backward" or "both", from oneway and the roads OSM treats as one-way by default. */
+function directions(tags: Tags, type: RoadType): { forward: boolean; backward: boolean } {
+  const oneway = tags.oneway;
+  if (oneway === "-1" || oneway === "reverse") return { forward: false, backward: true };
+  if (oneway === "yes" || oneway === "true" || oneway === "1") return { forward: true, backward: false };
+  if (oneway === "no") return { forward: true, backward: true };
+  const impliedOneway = type === "motorway" || tags.junction === "roundabout" || tags.junction === "circular";
+  return { forward: true, backward: !impliedOneway };
+}
+
+const positiveInt = (s: string | undefined) => {
+  const n = s === undefined ? NaN : parseInt(s, 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+};
+
+function lanesPerDirection(tags: Tags, type: RoadType, isLinkRoad: boolean, twoWay: boolean) {
+  const fallback = isLinkRoad ? LINK_ROAD_LANES : ROAD_TYPES[type].lanes;
+  const total = positiveInt(tags.lanes);
+  const split = total === undefined ? undefined : twoWay ? Math.max(1, Math.ceil(total / 2)) : total;
+  const splitBack = total === undefined ? undefined : twoWay ? Math.max(1, Math.floor(total / 2)) : total;
+  return {
+    forward: positiveInt(tags["lanes:forward"]) ?? split ?? fallback,
+    backward: positiveInt(tags["lanes:backward"]) ?? splitBack ?? fallback,
+  };
+}
+
+function speedKmh(tags: Tags, type: RoadType): number {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(mph|km\/h|kmh)?\s*$/.exec(tags.maxspeed ?? "");
+  if (!m) return ROAD_TYPES[type].speedKmh;
+  const v = parseFloat(m[1]);
+  return m[2] === "mph" ? v * 1.609344 : v;
+}
+
+/** Where segment a-b is inside the box, as fractions [t0, t1] along it, or null when it misses the box. */
+function clipSegment(a: Point, b: Point, box: BBox): [number, number] | null {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b.lng - a.lng;
+  const dy = b.lat - a.lat;
+  const checks: [number, number][] = [
+    [-dx, a.lng - box.west], [dx, box.east - a.lng], [-dy, a.lat - box.south], [dy, box.north - a.lat],
+  ];
+  for (const [p, q] of checks) {
+    if (p === 0) {
+      if (q < 0) return null;
+      continue;
+    }
+    const r = q / p;
+    if (p < 0) t0 = Math.max(t0, r);
+    else t1 = Math.min(t1, r);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+function pointAt(a: Point, b: Point, t: number, box: BBox): Point {
+  if (t === 0) return a;
+  if (t === 1) return b;
+  const snap = (v: number, lo: number, hi: number) =>
+    Math.abs(v - lo) < 1e-12 ? lo : Math.abs(v - hi) < 1e-12 ? hi : v;
+  return {
+    lat: snap(a.lat + (b.lat - a.lat) * t, box.south, box.north),
+    lng: snap(a.lng + (b.lng - a.lng) * t, box.west, box.east),
+  };
+}
+
+/** Compass bearing in degrees from a to b, 0 = north, 90 = east. */
+export function bearingDeg(a: Point, b: Point): number {
+  const rad = Math.PI / 180;
+  const y = Math.sin((b.lng - a.lng) * rad) * Math.cos(b.lat * rad);
+  const x = Math.cos(a.lat * rad) * Math.sin(b.lat * rad) - Math.sin(a.lat * rad) * Math.cos(b.lat * rad) * Math.cos((b.lng - a.lng) * rad);
+  return (Math.atan2(y, x) / rad + 360) % 360;
+}
+
+const toPoint = ([lng, lat]: [number, number]): Point => ({ lat, lng });
+
+/** Turn from the end of one link into the start of the next, -180..180, positive to the right. */
+function turnAngle(into: Link, out: Link): number {
+  const g1 = into.geometry!;
+  const g2 = out.geometry!;
+  const d = bearingDeg(toPoint(g2[0]), toPoint(g2[1])) - bearingDeg(toPoint(g1[g1.length - 2]), toPoint(g1[g1.length - 1]));
+  return ((d + 540) % 360) - 180;
+}
+
+/**
+ * A from way that runs through the via node has links into it from both sides; the turn's direction says
+ * which one the restriction means. Kinds without a direction (no_entry, no_exit) match every pair.
+ */
+function turnMatches(kind: string, angle: number): boolean {
+  switch (kind) {
+    case "right_turn": return angle > 30 && angle < 150;
+    case "left_turn": return angle < -30 && angle > -150;
+    case "straight_on": return Math.abs(angle) <= 30;
+    case "u_turn": return Math.abs(angle) >= 150;
+    default: return true;
+  }
+}
+
+type PathPoint ={ id: NodeId; lat: number; lng: number; osm: boolean; split: boolean };
+
+/**
+ * Overpass JSON (roads with their nodes, signal nodes and restriction relations) to a network inside the box.
+ * Junctions shared by roads become nodes; roads crossing the box edge are cut there, and the cut points are
+ * the entries (traffic coming in) and exits (traffic going out).
+ */
+export function networkFromOverpass(json: OverpassJson, bbox: BBox): Network {
+  const osmNodes = new Map<number, { lat: number; lng: number; tags?: Tags }>();
+  const ways: { id: number; nodes: number[]; tags: Tags; type: RoadType; isLinkRoad: boolean }[] = [];
+  const relations: Extract<OverpassElement, { type: "relation" }>[] = [];
+  for (const el of json.elements) {
+    if (el.type === "node") {
+      const prev = osmNodes.get(el.id);
+      osmNodes.set(el.id, { lat: el.lat, lng: el.lon, tags: el.tags ?? prev?.tags });
+    } else if (el.type === "way") {
+      const rt = el.tags && roadType(el.tags);
+      if (rt) ways.push({ id: el.id, nodes: el.nodes, tags: el.tags!, ...rt });
+    } else if (el.type === "relation") relations.push(el);
+  }
+
+  const usage = new Map<number, number>();
+  for (const w of ways) for (const id of w.nodes) usage.set(id, (usage.get(id) ?? 0) + 1);
+
+  const nodes = new Map<NodeId, RoadNode>();
+  const links: Link[] = [];
+  const entries = new Set<NodeId>();
+  const exits = new Set<NodeId>();
+  const signalised = new Set<NodeId>();
+  const wayLinks = new Map<number, Link[]>();
+
+  for (const way of ways) {
+    const pts = way.nodes.map((id) => ({ id, ...osmNodes.get(id)! })).filter((p) => p.lat !== undefined);
+    if (pts.length < 2) continue;
+
+    // Distance along the whole way, to find junctions within reach of a signal on the same way.
+    const along: number[] = [0];
+    for (let i = 1; i < pts.length; i++) along.push(along[i - 1] + distanceM(pts[i - 1], pts[i]));
+    const signalAt = pts.flatMap((p, i) => (p.tags?.highway === "traffic_signals" ? [along[i]] : []));
+    const nearSignal = (i: number) => signalAt.some((d) => Math.abs(d - along[i]) <= SIGNAL_RADIUS_M);
+
+    // Cut the way into runs inside the box, then into segments at junctions.
+    const runs: { pts: PathPoint[]; startsAtEdge: boolean; endsAtEdge: boolean }[] = [];
+    let run: (typeof runs)[number] | null = null;
+    const osmPoint = (i: number): PathPoint => {
+      const p = pts[i];
+      const id = String(p.id);
+      const split = (usage.get(p.id) ?? 0) > 1 || i === 0 || i === pts.length - 1;
+      if (split && nearSignal(i)) signalised.add(id);
+      return { id, lat: p.lat, lng: p.lng, osm: true, split };
+    };
+    for (let i = 0; i < pts.length - 1; i++) {
+      const clip = clipSegment(pts[i], pts[i + 1], bbox);
+      if (!clip) continue;
+      const [t0, t1] = clip;
+      if (!run) {
+        if (t0 > 0) {
+          const p = pointAt(pts[i], pts[i + 1], t0, bbox);
+          run = { pts: [{ id: `edge:${way.id}:${i}:in`, ...p, osm: false, split: true }], startsAtEdge: true, endsAtEdge: false };
+        } else {
+          run = { pts: [osmPoint(i)], startsAtEdge: false, endsAtEdge: false };
+        }
+      }
+      if (t1 < 1) {
+        const p = pointAt(pts[i], pts[i + 1], t1, bbox);
+        run.pts.push({ id: `edge:${way.id}:${i}:out`, ...p, osm: false, split: true });
+        run.endsAtEdge = true;
+        runs.push(run);
+        run = null;
+      } else {
+        run.pts.push(osmPoint(i + 1));
+      }
+    }
+    if (run) runs.push(run);
+
+    const dirs = directions(way.tags, way.type);
+    const lanes = lanesPerDirection(way.tags, way.type, way.isLinkRoad, dirs.forward && dirs.backward);
+    const freeSpeedKmh = speedKmh(way.tags, way.type);
+    const { capacityPerLaneVph } = ROAD_TYPES[way.type];
+    const made: Link[] = [];
+    let seg = 0;
+
+    for (const r of runs) {
+      const cuts = r.pts.flatMap((p, i) => (i === 0 || i === r.pts.length - 1 || p.split ? [i] : []));
+      for (let c = 0; c < cuts.length - 1; c++) {
+        const part = r.pts.slice(cuts[c], cuts[c + 1] + 1);
+        const a = part[0];
+        const b = part[part.length - 1];
+        if (a.id === b.id) continue;
+        let lengthM = 0;
+        for (let i = 1; i < part.length; i++) lengthM += distanceM(part[i - 1], part[i]);
+        if (lengthM === 0) continue;
+        for (const p of [a, b]) if (!nodes.has(p.id)) nodes.set(p.id, { id: p.id, lat: p.lat, lng: p.lng });
+        const geometry = part.map((p) => [p.lng, p.lat] as [number, number]);
+        const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
+        const aIsEdge = c === 0 && r.startsAtEdge;
+        const bIsEdge = c === cuts.length - 2 && r.endsAtEdge;
+        if (dirs.forward) {
+          made.push({ id: `w${way.id}:${seg}:f`, from: a.id, to: b.id, lanes: lanes.forward, ...base, geometry });
+          if (aIsEdge) entries.add(a.id);
+          if (bIsEdge) exits.add(b.id);
+        }
+        if (dirs.backward) {
+          made.push({ id: `w${way.id}:${seg}:b`, from: b.id, to: a.id, lanes: lanes.backward, ...base, geometry: [...geometry].reverse() });
+          if (bIsEdge) entries.add(b.id);
+          if (aIsEdge) exits.add(a.id);
+        }
+        seg++;
+      }
+    }
+    wayLinks.set(way.id, made);
+    links.push(...made);
+  }
+
+  for (const id of signalised) {
+    const n = nodes.get(id);
+    if (n) n.signalised = true;
+  }
+  for (const l of links) if (nodes.get(l.to)?.signalised) l.greenShare = DEFAULT_GREEN_SHARE;
+
+  const bannedTurns: Turn[] = [];
+  for (const rel of relations) {
+    if (rel.tags?.type !== "restriction" || !rel.tags.restriction?.startsWith("no_")) continue;
+    const from = rel.members.find((m) => m.role === "from" && m.type === "way");
+    const via = rel.members.find((m) => m.role === "via" && m.type === "node");
+    const to = rel.members.find((m) => m.role === "to" && m.type === "way");
+    if (!from || !via || !to) continue;
+    const viaId = String(via.ref);
+    const ins = (wayLinks.get(from.ref) ?? []).filter((l) => l.to === viaId);
+    const outs = (wayLinks.get(to.ref) ?? []).filter((l) => l.from === viaId);
+    const kind = rel.tags.restriction.slice(3);
+    for (const i of ins) {
+      for (const o of outs) {
+        if (i.id !== o.id && turnMatches(kind, turnAngle(i, o))) bannedTurns.push({ from: i.id, to: o.id });
+      }
+    }
+  }
+
+  return { nodes: [...nodes.values()], links, bannedTurns, entries: [...entries].sort(), exits: [...exits].sort() };
+}
