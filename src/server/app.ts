@@ -37,6 +37,20 @@ const metaPath = (id: string) => `uploads/${id}/meta.json`;
 export function buildApp(deps: Deps) {
   const app = Fastify({ logger: process.env.NODE_ENV === "production" });
 
+  app.get("/healthz", async () => ({ ok: true }));
+
+  // A redirect to a signed URL lets Cloud Storage answer the Range requests phones need to play video.
+  // No HEAD: the signed URL is only valid for GET.
+  app.get("/sample.mp4", { exposeHeadRoute: false }, async (req, reply) => {
+    try {
+      const url = await deps.storage.createReadUrl(deps.sampleVideo.path);
+      return reply.header("cache-control", "no-store").redirect(url, 302);
+    } catch (err) {
+      req.log.error(err);
+      return reply.code(502).send({ message: "Something went wrong on our side.", retryable: true });
+    }
+  });
+
   app.post<{
     Body: {
       video?: { fileName?: string; sizeBytes?: number; mimeType?: string; durationSec?: number };

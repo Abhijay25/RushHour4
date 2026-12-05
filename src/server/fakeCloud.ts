@@ -1,0 +1,129 @@
+// Local stand-ins for Cloud Storage and Gemini, so the app runs end to end with FAKE_CLOUD=1.
+import { randomUUID } from "node:crypto";
+import { appendFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
+import fastifyStatic from "@fastify/static";
+import type { FastifyInstance } from "fastify";
+import type { Storage } from "./storage";
+import type { Gemini } from "./gemini";
+import type { VideoCheck } from "../shared/types";
+
+const UPLOAD_PREFIX = "/fake-gcs/upload/";
+const READ_PREFIX = "/fake-gcs/read/";
+const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
+
+/** total is set by the first chunk; later requests must declare the same total. */
+type Session = { path: string; received: number; total?: number; done: boolean; queue: Promise<unknown> };
+
+export type FakeStorage = Storage & { dir: string; sessions: Map<string, Session> };
+
+export function createFakeStorage(dir: string): FakeStorage {
+  const root = resolve(dir);
+  const sessions = new Map<string, Session>();
+  const fileFor = (path: string) => {
+    const full = resolve(root, path);
+    if (!full.startsWith(root + sep)) throw new Error(`Path leaves the fake bucket: ${path}`);
+    return full;
+  };
+  const exists = (full: string) => stat(full).then(() => true, () => false);
+
+  return {
+    dir: root,
+    sessions,
+    async createUploadUrl(path) {
+      fileFor(path);
+      const id = randomUUID();
+      sessions.set(id, { path, received: 0, done: false, queue: Promise.resolve() });
+      return `${UPLOAD_PREFIX}${id}`;
+    },
+    async createReadUrl(path) {
+      fileFor(path);
+      return `${READ_PREFIX}${path}`;
+    },
+    exists: (path) => exists(fileFor(path)),
+    async writeJson(path, data) {
+      const full = fileFor(path);
+      await mkdir(dirname(full), { recursive: true });
+      await writeFile(full, JSON.stringify(data));
+    },
+    async readJson<T>(path: string) {
+      const full = fileFor(path);
+      if (!(await exists(full))) return null;
+      return JSON.parse(await readFile(full, "utf8")) as T;
+    },
+    gsUri: (path) => `gs://fake-bucket/${path}`,
+  };
+}
+
+/** "bytes 0-99/1000" -> chunk; "bytes *\/1000" -> status query. */
+function parseContentRange(header: string | undefined) {
+  const status = header?.match(/^bytes \*\/(\d+)$/);
+  if (status) return { status: true as const, total: Number(status[1]) };
+  const chunk = header?.match(/^bytes (\d+)-(\d+)\/(\d+)$/);
+  if (!chunk) return null;
+  const [start, end, total] = chunk.slice(1).map(Number);
+  return end < start || end >= total ? null : { status: false as const, start, end, total };
+}
+
+/** Routes that play the part of Cloud Storage: the resumable upload protocol and object reads. */
+export function registerFakeCloud(storage: FakeStorage) {
+  return async (app: FastifyInstance) => {
+    const sessionDir = join(storage.dir, ".sessions");
+    await mkdir(sessionDir, { recursive: true });
+
+    app.removeAllContentTypeParsers();
+    app.addContentTypeParser("*", { parseAs: "buffer", bodyLimit: MAX_CHUNK_BYTES }, (_req, body, done) => done(null, body));
+
+    app.put<{ Params: { id: string } }>(`${UPLOAD_PREFIX}:id`, async (req, reply) => {
+      const session = storage.sessions.get(req.params.id);
+      if (!session) return reply.code(404).send({ message: "No such upload session." });
+      const range = parseContentRange(req.headers["content-range"]);
+      if (!range) return reply.code(400).send({ message: "Bad Content-Range." });
+
+      const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!range.status && body.length !== range.end - range.start + 1) {
+        return reply.code(400).send({ message: "Chunk size does not match Content-Range." });
+      }
+      const partFile = join(sessionDir, req.params.id);
+
+      // One request at a time per session, so retried chunks cannot both pass the offset check.
+      const work = session.queue.then(async () => {
+        if (session.total === undefined && !range.status && range.start === 0) session.total = range.total;
+        if (session.total !== undefined && range.total !== session.total) return "badTotal";
+        if (!session.done && !range.status && range.start === session.received) {
+          await appendFile(partFile, body);
+          session.received += body.length;
+        }
+        if (!session.done && session.received === session.total) {
+          // If this fails, received stays at total and the next PUT tries again.
+          const target = resolve(storage.dir, session.path);
+          await mkdir(dirname(target), { recursive: true });
+          await rename(partFile, target);
+          session.done = true;
+        }
+      });
+      session.queue = work.catch(() => {});
+      if ((await work) === "badTotal") return reply.code(400).send({ message: "Content-Range total does not match the upload." });
+
+      if (session.done) return reply.code(200).send({ name: session.path });
+      if (session.received > 0) reply.header("range", `bytes=0-${session.received - 1}`);
+      return reply.code(308).send();
+    });
+
+    await app.register(fastifyStatic, { root: storage.dir, prefix: READ_PREFIX, decorateReply: false });
+  };
+}
+
+const CANNED_CHECK: VideoCheck = {
+  ok: true,
+  junctionType: "4-way signalised (fake check)",
+  trafficVisible: true,
+  cameraStable: true,
+  problems: [],
+};
+
+export function createFakeGemini(delayMs = 3000): Gemini {
+  return {
+    checkVideo: () => new Promise((r) => setTimeout(() => r(structuredClone(CANNED_CHECK)), delayMs)),
+  };
+}
