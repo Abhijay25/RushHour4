@@ -314,3 +314,16 @@ describe("networkFromOverpass with nodes at the same spot", () => {
     expect(result.linkFlows[link(net, "2", "5").id]).toBeCloseTo(100, 6);
   });
 });
+
+describe("networkFromOverpass with a bridge", () => {
+  it("does not join a bridge to the road below where their nodes share coordinates", () => {
+    const net = networkFromOverpass({ elements: [
+      n(1, 1.315, 103.762), n(2, 1.315, 103.765), n(3, 1.315, 103.768),
+      n(4, 1.312, 103.765), n(5, 1.315, 103.765), n(6, 1.318, 103.765),
+      w(9, [1, 2, 3], { highway: "primary", oneway: "yes", bridge: "yes", layer: "1" }),
+      w(10, [4, 5, 6], { highway: "primary", oneway: "yes" }),
+    ] }, box);
+    const result = assign(net, [{ from: "1", to: "6", vph: 100 }]);
+    expect(result.unroutable).toEqual([{ from: "1", to: "6", vph: 100 }]);
+  });
+});

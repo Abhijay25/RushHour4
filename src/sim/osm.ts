@@ -164,17 +164,25 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     } else if (el.type === "relation") relations.push(el);
   }
 
-  // OSM nodes at the same spot are one junction, whichever of their ids a way uses.
-  const bySpot = new Map<string, number>();
+  // Consecutive nodes of one road at the same spot are one junction, whichever id other roads use. Nodes
+  // that only share coordinates (a bridge over a road) stay apart.
   const canonical = new Map<number, number>();
-  for (const [id, nd] of osmNodes) {
-    const key = `${nd.lat},${nd.lng}`;
-    const first = bySpot.get(key);
-    if (first === undefined) bySpot.set(key, id);
-    else if (nd.tags?.highway === "traffic_signals") osmNodes.get(first)!.tags = nd.tags;
-    canonical.set(id, first ?? id);
+  const root = (id: number): number => {
+    const parent = canonical.get(id);
+    return parent === undefined || parent === id ? id : root(parent);
+  };
+  for (const w of ways) {
+    for (let i = 1; i < w.nodes.length; i++) {
+      const a = osmNodes.get(w.nodes[i - 1]);
+      const b = osmNodes.get(w.nodes[i]);
+      if (!a || !b || a.lat !== b.lat || a.lng !== b.lng) continue;
+      const [ra, rb] = [root(w.nodes[i - 1]), root(w.nodes[i])];
+      if (ra === rb) continue;
+      canonical.set(rb, ra);
+      if (osmNodes.get(rb)?.tags?.highway === "traffic_signals") osmNodes.get(ra)!.tags = osmNodes.get(rb)!.tags;
+    }
   }
-  const canon = (id: number) => canonical.get(id) ?? id;
+  const canon = root;
   for (const w of ways) w.nodes = w.nodes.map(canon).filter((id, i, a) => i === 0 || id !== a[i - 1]);
 
   const usage = new Map<number, number>();
