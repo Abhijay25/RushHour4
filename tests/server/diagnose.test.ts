@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { Writable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { buildApp, type Deps } from "../../src/server/app";
-import { buildDiagnoseParts, checkKey, parseDiagnosis, registerDiagnose, type Diagnoser } from "../../src/server/diagnose";
+import { buildDiagnoseParts, checkKey, diagnosisPath, parseDiagnosis, registerDiagnose, type Diagnoser } from "../../src/server/diagnose";
 import { createFakeDiagnoser } from "../../src/server/fakeCloud";
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -109,7 +109,7 @@ describe("POST /api/uploads/:id/diagnose", () => {
       voiceUri: `gs://bucket/uploads/${ID}/voice.webm`,
       voiceMimeType: "audio/webm",
     });
-    expect(store.get(`uploads/${ID}/diagnosis.json`)).toEqual({ checkKey: checkKey(checkFile), diagnosis });
+    expect(store.get(diagnosisPath(ID, checkKey(checkFile)))).toEqual(diagnosis);
   });
 
   it("returns the saved diagnosis on a repeat call without asking Gemini again", async () => {
@@ -126,7 +126,7 @@ describe("POST /api/uploads/:id/diagnose", () => {
     const res = await post(d);
     expect(res.statusCode).toBe(502);
     expect(res.json()).toMatchObject({ retryable: true });
-    expect(store.has(`uploads/${ID}/diagnosis.json`)).toBe(false);
+    expect([...store.keys()].some((k) => k.includes("diagnosis"))).toBe(false);
   });
 
   it("asks again when the video was checked again with another trim", async () => {
@@ -152,6 +152,26 @@ describe("POST /api/uploads/:id/diagnose", () => {
     (diagnoser.diagnose as ReturnType<typeof vi.fn>).mockResolvedValueOnce(JSON.stringify({ ...raw, summary: "new" }));
     const second = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
     expect(second.json().summary).toBe("new");
+    expect(diagnoser.diagnose).toHaveBeenCalledTimes(2);
+  });
+
+  it("an older run finishing after the new check's answer does not evict it", async () => {
+    let finishOld: (t: string) => void = () => {};
+    const { d, diagnoser, store } = deps(checked(), () => new Promise((r) => (finishOld = r)));
+    const app = buildApp(d);
+    const old = app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    await vi.waitFor(() => expect(diagnoser.diagnose).toHaveBeenCalledTimes(1));
+
+    store.set(`uploads/${ID}/check.json`, { ...checkFile, startSec: 90, endSec: 180 });
+    (diagnoser.diagnose as ReturnType<typeof vi.fn>).mockResolvedValueOnce(JSON.stringify({ ...raw, summary: "new" }));
+    const fresh = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    expect(fresh.json().summary).toBe("new");
+
+    finishOld(JSON.stringify(raw));
+    expect((await old).statusCode).toBe(200);
+
+    const again = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
+    expect(again.json().summary).toBe("new");
     expect(diagnoser.diagnose).toHaveBeenCalledTimes(2);
   });
 
@@ -182,10 +202,13 @@ describe("POST /api/uploads/:id/diagnose", () => {
     const bad = { ...raw, causes: [raw.causes[0], { ...raw.causes[0], evidence: [{ atSec: "soon", what: "x" }] }] };
     const { d, store } = deps(checked(), JSON.stringify(bad));
     expect((await post(d)).statusCode).toBe(502);
-    expect(store.has(`uploads/${ID}/diagnosis.json`)).toBe(false);
+    expect([...store.keys()].some((k) => k.includes("diagnosis"))).toBe(false);
   });
 
-  it("keeps the model's malformed text out of the logs and the response", async () => {
+  it.each([
+    ["a malformed answer", JSON.stringify({ summary: "SECRET-NOTE-MARKER", causes: "x" }), "malformed_answer"],
+    ["a failed Gemini call", new Error("upstream body: SECRET-NOTE-MARKER"), "gemini_call_failed"],
+  ])("keeps the text of %s out of the logs and the response", async (_name, answer, code) => {
     const lines: string[] = [];
     const stream = new Writable({
       write(chunk, _enc, done) {
@@ -193,13 +216,13 @@ describe("POST /api/uploads/:id/diagnose", () => {
         done();
       },
     });
-    const { d } = deps(checked(), JSON.stringify({ summary: "SECRET-NOTE-MARKER", causes: "x" }));
+    const { d } = deps(checked(), answer);
     const app = Fastify({ logger: { level: "info", stream } });
     registerDiagnose(app, { storage: d.storage, diagnoser: d.diagnoser! });
     const res = await app.inject({ method: "POST", url: `/api/uploads/${ID}/diagnose` });
     expect(res.statusCode).toBe(502);
     expect(res.body).not.toContain("SECRET-NOTE-MARKER");
-    expect(lines.join("")).toContain("diagnosis failed");
+    expect(lines.join("")).toContain(code);
     expect(lines.join("")).not.toContain("SECRET-NOTE-MARKER");
   });
 

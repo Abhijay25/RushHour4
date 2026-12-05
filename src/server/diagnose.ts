@@ -200,8 +200,12 @@ export function createDiagnoser(opts: { project: string; location: string; model
 type StoredUpload = { videoPath: string; videoMimeType: string; voicePath?: string; voiceMimeType?: string };
 type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string };
 
-/** A diagnosis saved together with the check it explains, so a new check never gets an old answer. */
-type Saved = { checkKey: string; diagnosis: Diagnosis };
+/** One file per check, so a new check never gets an old answer and an older run can't overwrite a newer one. */
+export const diagnosisPath = (id: string, key: string) => `uploads/${id}/diagnosis-${key}.json`;
+
+/** A failure reason that is safe to log: SDK errors can carry the upstream body, which can echo the commuter's note. */
+class DiagnoseFailure extends Error {}
+const failureCode = (err: unknown) => (err instanceof DiagnoseFailure ? err.message : "gemini_call_failed");
 
 const ID = /^[0-9a-f-]{36}$/;
 const SERVER_ERROR = { message: "Something went wrong on our side.", retryable: true };
@@ -232,10 +236,9 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
     });
     const parsed = parseDiagnosis(text);
     // The model's text can repeat the commuter's note or voice note, so it stays out of the logs.
-    if (!parsed) throw new Error("Gemini returned a malformed diagnosis");
+    if (!parsed) throw new DiagnoseFailure("malformed_answer");
     const diagnosis = keepInTrim(parsed, check.startSec, check.endSec);
-    const saved: Saved = { checkKey: key, diagnosis };
-    await storage.writeJson(`uploads/${id}/diagnosis.json`, saved);
+    await storage.writeJson(diagnosisPath(id, key), diagnosis);
     return diagnosis;
   }
 
@@ -248,8 +251,8 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
     if (!check) return reply.code(409).send({ message: "The video hasn't been checked yet." });
     const key = checkKey(check);
 
-    const saved = await storage.readJson<Saved>(`uploads/${id}/diagnosis.json`);
-    if (saved?.checkKey === key) return saved.diagnosis;
+    const saved = await storage.readJson<Diagnosis>(diagnosisPath(id, key));
+    if (saved) return saved;
 
     const flightKey = `${id}:${key}`;
     let work = inFlight.get(flightKey);
@@ -260,7 +263,7 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
     try {
       return await work;
     } catch (err) {
-      req.log.error({ uploadId: id, reason: (err as Error).message }, "diagnosis failed");
+      req.log.error({ uploadId: id, reason: failureCode(err) }, "diagnosis failed");
       return reply.code(502).send(SERVER_ERROR);
     }
   });
