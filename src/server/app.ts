@@ -14,11 +14,13 @@ import {
 } from "../shared/validation";
 import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
+import { registerBoxes, type BoxDeps } from "./boxes";
 
 export type Deps = {
   storage: Storage;
   gemini: Gemini;
   sampleVideo: { path: string; mimeType: string; durationSec: number };
+  boxes?: BoxDeps;
 };
 
 /** Stored at uploads/{id}/meta.json so any Cloud Run instance can finish the upload. */
@@ -137,6 +139,8 @@ export function buildApp(deps: Deps) {
       return reply.code(502).send({ message: "Something went wrong on our side.", retryable: true });
     }
   });
+
+  if (deps.boxes) registerBoxes(app, deps.storage, deps.boxes);
 
   return app;
 }
