@@ -1,5 +1,6 @@
 import type { Network } from "../sim/network";
-import { distanceM, networkFromOverpass, type BBox, type OverpassJson } from "../sim/osm";
+import type { BBox } from "../sim/changes";
+import { distanceM, networkFromOverpass, type OverpassJson } from "../sim/osm";
 import type { Storage } from "./storage";
 
 export const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
@@ -11,10 +12,9 @@ export type OverpassDeps = { fetch: typeof fetch; storage: Pick<Storage, "readJs
 
 export class BoxTooLargeError extends Error {}
 
-const round = (b: BBox): BBox => ({
-  south: +b.south.toFixed(4), west: +b.west.toFixed(4), north: +b.north.toFixed(4), east: +b.east.toFixed(4),
-});
-const bboxText = (b: BBox) => [b.south, b.west, b.north, b.east].map((v) => v.toFixed(4)).join(",");
+const round = (b: BBox) => b.map((v) => +v.toFixed(4)) as BBox;
+/** Overpass order: south, west, north, east. */
+const bboxText = ([west, south, east, north]: BBox) => [south, west, north, east].map((v) => v.toFixed(4)).join(",");
 
 export const cachePath = (b: BBox) => `boxes/osm/${bboxText(b)}.json`;
 
@@ -29,8 +29,10 @@ function overpassQuery(b: BBox): string {
   ].join("\n");
 }
 
-function checkBox(b: BBox) {
-  if (![b.south, b.west, b.north, b.east].every(Number.isFinite) || b.north <= b.south || b.east <= b.west) {
+function checkBox(bbox: BBox) {
+  const [west, south, east, north] = bbox;
+  const b = { west, south, east, north };
+  if (!bbox.every(Number.isFinite) || b.north <= b.south || b.east <= b.west) {
     throw new Error("The box needs south < north and west < east.");
   }
   const midLat = (b.south + b.north) / 2;

@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { BoxTooLargeError, cachePath, loadBoxNetwork, OVERPASS_URL, type OverpassDeps } from "../../src/server/overpass";
-import type { BBox } from "../../src/sim/osm";
+import type { BBox } from "../../src/sim/changes";
 
 const fixtureText = readFileSync(new URL("../fixtures/overpass-small.json", import.meta.url), "utf8");
-const box: BBox = { south: 1.31, west: 103.76, north: 1.32, east: 103.77 };
+const box: BBox = [103.76, 1.31, 103.77, 1.32];
 
 function deps(response: () => Response = () => new Response(fixtureText, { status: 200 })) {
   const store = new Map<string, unknown>();
@@ -35,7 +35,7 @@ describe("loadBoxNetwork", () => {
 
   it("caches the raw JSON at a path rounded to 4 decimals", async () => {
     const { store, d } = deps();
-    await loadBoxNetwork({ south: 1.310004, west: 103.759996, north: 1.32, east: 103.77 }, d);
+    await loadBoxNetwork([103.759996, 1.310004, 103.77, 1.32], d);
     expect(cachePath(box)).toBe("boxes/osm/1.3100,103.7600,1.3200,103.7700.json");
     expect(store.get("boxes/osm/1.3100,103.7600,1.3200,103.7700.json")).toEqual(JSON.parse(fixtureText));
   });
@@ -43,7 +43,7 @@ describe("loadBoxNetwork", () => {
   it("uses the cache for the same box with no second fetch", async () => {
     const { fetch, d } = deps();
     const first = await loadBoxNetwork(box, d);
-    const second = await loadBoxNetwork({ ...box, south: 1.31001 }, d);
+    const second = await loadBoxNetwork([103.76, 1.31001, 103.77, 1.32], d);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(second).toEqual(first);
   });
@@ -51,15 +51,15 @@ describe("loadBoxNetwork", () => {
   it("rejects a box larger than 2 km x 2 km without fetching", async () => {
     const { fetch, d } = deps();
     // 0.02 degrees of latitude is about 2.2 km.
-    await expect(loadBoxNetwork({ south: 1.30, west: 103.76, north: 1.32, east: 103.77 }, d)).rejects.toBeInstanceOf(BoxTooLargeError);
-    await expect(loadBoxNetwork({ south: 1.31, west: 103.75, north: 1.32, east: 103.77 }, d)).rejects.toBeInstanceOf(BoxTooLargeError);
+    await expect(loadBoxNetwork([103.76, 1.30, 103.77, 1.32], d)).rejects.toBeInstanceOf(BoxTooLargeError);
+    await expect(loadBoxNetwork([103.75, 1.31, 103.77, 1.32], d)).rejects.toBeInstanceOf(BoxTooLargeError);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("rejects an empty or inverted box", async () => {
     const { d } = deps();
-    await expect(loadBoxNetwork({ ...box, north: box.south }, d)).rejects.toThrow(/box/i);
-    await expect(loadBoxNetwork({ ...box, east: 103.75 }, d)).rejects.toThrow(/box/i);
+    await expect(loadBoxNetwork([103.76, 1.31, 103.77, 1.31], d)).rejects.toThrow(/box/i);
+    await expect(loadBoxNetwork([103.76, 1.31, 103.75, 1.32], d)).rejects.toThrow(/box/i);
   });
 
   it("fails on an Overpass error and caches nothing", async () => {

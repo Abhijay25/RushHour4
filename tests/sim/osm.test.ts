@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Network, NodeId } from "../../src/sim/network";
-import { networkFromOverpass, type BBox, type OverpassJson } from "../../src/sim/osm";
+import type { BBox } from "../../src/sim/changes";
+import { networkFromOverpass, type OverpassJson } from "../../src/sim/osm";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/overpass-small.json", import.meta.url), "utf8")) as OverpassJson;
-const box: BBox = { south: 1.31, west: 103.76, north: 1.32, east: 103.77 };
+const box: BBox = [103.76, 1.31, 103.77, 1.32];
 
 const linksBetween = (net: Network, from: NodeId, to: NodeId) => net.links.filter((l) => l.from === from && l.to === to);
 const link = (net: Network, from: NodeId, to: NodeId) => {

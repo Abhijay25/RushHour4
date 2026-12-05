@@ -1,6 +1,8 @@
+import type { BBox } from "./changes";
+import { DEFAULT_GREEN_SHARE } from "./network";
 import type { Link, Network, NodeId, RoadNode, Turn } from "./network";
 
-export type BBox = { south: number; west: number; north: number; east: number };
+type Box = { south: number; west: number; north: number; east: number };
 
 type Tags = Record<string, string>;
 export type OverpassElement =
@@ -21,7 +23,6 @@ const ROAD_TYPES: Record<RoadType, { lanes: number; speedKmh: number; capacityPe
 };
 const LINK_ROAD_LANES = 1;
 const SIGNAL_RADIUS_M = 30;
-export const DEFAULT_GREEN_SHARE = 0.45;
 
 type Point = { lat: number; lng: number };
 
@@ -75,7 +76,7 @@ function speedKmh(tags: Tags, type: RoadType): number {
 }
 
 /** Where segment a-b is inside the box, as fractions [t0, t1] along it, or null when it misses the box. */
-function clipSegment(a: Point, b: Point, box: BBox): [number, number] | null {
+function clipSegment(a: Point, b: Point, box: Box): [number, number] | null {
   let t0 = 0;
   let t1 = 1;
   const dx = b.lng - a.lng;
@@ -96,7 +97,7 @@ function clipSegment(a: Point, b: Point, box: BBox): [number, number] | null {
   return [t0, t1];
 }
 
-function pointAt(a: Point, b: Point, t: number, box: BBox): Point {
+function pointAt(a: Point, b: Point, t: number, box: Box): Point {
   if (t === 0) return a;
   if (t === 1) return b;
   const snap = (v: number, lo: number, hi: number) =>
@@ -146,7 +147,8 @@ type PathPoint ={ id: NodeId; lat: number; lng: number; osm: boolean; split: boo
  * Junctions shared by roads become nodes; roads crossing the box edge are cut there, and the cut points are
  * the entries (traffic coming in) and exits (traffic going out).
  */
-export function networkFromOverpass(json: OverpassJson, bbox: BBox): Network {
+export function networkFromOverpass(json: OverpassJson, [west, south, east, north]: BBox): Network {
+  const bbox: Box = { west, south, east, north };
   const osmNodes = new Map<number, { lat: number; lng: number; tags?: Tags }>();
   const ways: { id: number; nodes: number[]; tags: Tags; type: RoadType; isLinkRoad: boolean }[] = [];
   const relations: Extract<OverpassElement, { type: "relation" }>[] = [];
