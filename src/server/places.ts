@@ -19,6 +19,7 @@ const MAX_QUERY_CHARS = 100;
 const MAX_RESULTS = 5;
 const MAX_CACHED = 500;
 const ONEMAP_SEARCH = "https://www.onemap.gov.sg/api/common/elastic/search";
+const NOMINATIM_SEARCH = "https://nominatim.openstreetmap.org/search";
 
 type Fetch = typeof fetch;
 
@@ -57,6 +58,30 @@ export function toPlaces(body: unknown): Place[] {
 }
 
 /** OneMap search with a timeout and an in-memory cache per query. Failed lookups are not cached. */
+type NominatimResult = { display_name?: unknown; lat?: unknown; lon?: unknown; address?: { postcode?: unknown } };
+
+/** Nominatim (OpenStreetMap) results as places. Drops the district, region and country tail of each label. */
+export function toNominatimPlaces(body: unknown): Place[] {
+  if (!Array.isArray(body)) throw new Error("Nominatim answer is not a list");
+  const places: Place[] = [];
+  const seen = new Set<string>();
+  for (const r of body as NominatimResult[]) {
+    if (typeof r?.display_name !== "string") continue;
+    const postcode = typeof r.address?.postcode === "string" ? r.address.postcode : "";
+    const postal = /^\d{6}$/.test(postcode) ? postcode : "";
+    const parts = r.display_name.split(",").map((x) => x.trim())
+      .filter((x) => x && x !== postal && !/^(Singapore|Central|West|East|North|North-East) Region$|^Singapore$/.test(x));
+    const label = [...parts.slice(0, 4), postal && `Singapore ${postal}`].filter(Boolean).join(", ");
+    const lat = Number(r.lat);
+    const lng = Number(r.lon);
+    if (!label || seen.has(label) || !inSingapore(lat, lng)) continue;
+    seen.add(label);
+    places.push({ label, postal, lat, lng });
+    if (places.length === MAX_RESULTS) break;
+  }
+  return places;
+}
+
 export function createPlaceSearch(opts: { fetch: Fetch; timeoutMs?: number }): PlaceSearch {
   const timeoutMs = opts.timeoutMs ?? 5000;
   const cache = new Map<string, Place[]>();
@@ -67,8 +92,16 @@ export function createPlaceSearch(opts: { fetch: Fetch; timeoutMs?: number }): P
       if (hit) return hit;
       const url = `${ONEMAP_SEARCH}?searchVal=${encodeURIComponent(query.trim())}&returnGeom=Y&getAddrDetails=Y&pageNum=1`;
       const res = await opts.fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-      if (!res.ok) throw new Error(`OneMap answered ${res.status}`);
-      const places = toPlaces(await res.json());
+      let places: Place[];
+      if (res.ok) {
+        places = toPlaces(await res.json());
+      } else {
+        // OneMap now asks for a token; OpenStreetMap's search needs none.
+        const q = `${NOMINATIM_SEARCH}?q=${encodeURIComponent(query.trim())}&countrycodes=sg&format=jsonv2&addressdetails=1&limit=${MAX_RESULTS}`;
+        const alt = await opts.fetch(q, { signal: AbortSignal.timeout(timeoutMs), headers: { "user-agent": "RushHour4-hackathon-demo" } });
+        if (!alt.ok) throw new Error(`OneMap answered ${res.status}, Nominatim ${alt.status}`);
+        places = toNominatimPlaces(await alt.json());
+      }
       if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);
       cache.set(key, places);
       return places;

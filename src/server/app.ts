@@ -53,8 +53,19 @@ export function buildApp(deps: Deps) {
   // No HEAD: the signed URL is only valid for GET.
   app.get("/sample.mp4", { exposeHeadRoute: false }, async (req, reply) => {
     try {
-      const url = await deps.storage.createReadUrl(deps.sampleVideo.path);
-      return reply.header("cache-control", "no-store").redirect(url, 302);
+      const url = await deps.storage.createReadUrl(deps.sampleVideo.path).catch((err) => {
+        if (!deps.storage.readRange) throw err;
+        req.log.warn({ err }, "cannot sign the sample URL; streaming it instead");
+        return null;
+      });
+      if (url) return reply.header("cache-control", "no-store").redirect(url, 302);
+      const m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+      const start = m ? Number(m[1]) : 0;
+      const { size, stream } = await deps.storage.readRange!(deps.sampleVideo.path, start, m?.[2] ? Number(m[2]) : undefined);
+      const end = m?.[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      reply.header("content-type", deps.sampleVideo.mimeType).header("accept-ranges", "bytes").header("content-length", end - start + 1);
+      if (m) reply.code(206).header("content-range", `bytes ${start}-${end}/${size}`);
+      return reply.send(stream);
     } catch (err) {
       req.log.error(err);
       return reply.code(502).send({ message: "Something went wrong on our side.", retryable: true });

@@ -49,7 +49,8 @@ fi
 
 step "Granting Vertex AI user on the project"
 gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:${SA}" \
-  --role roles/aiplatform.user --condition None >/dev/null
+  --role roles/aiplatform.user --condition None >/dev/null \
+  || echo "Skipped: no permission to change project roles. Fine when Gemini runs on an API key (.env.deploy)."
 
 step "Granting object admin on gs://${BUCKET} only"
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" --member "serviceAccount:${SA}" \
@@ -57,13 +58,15 @@ gcloud storage buckets add-iam-policy-binding "gs://${BUCKET}" --member "service
 
 step "Letting the service account sign its own URLs (for /sample.mp4)"
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
-  --member "serviceAccount:${SA}" --role roles/iam.serviceAccountTokenCreator >/dev/null
+  --member "serviceAccount:${SA}" --role roles/iam.serviceAccountTokenCreator >/dev/null \
+  || echo "Skipped: no permission to let ${SA} sign URLs."
 
 # deploy.sh builds with Cloud Build, which runs as the Compute Engine default service account.
 BUILD_SA="${BUILD_SA:-${PROJECT_NUMBER}-compute@developer.gserviceaccount.com}"
 step "Granting Cloud Run builder to the build service account ${BUILD_SA}"
 gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:${BUILD_SA}" \
-  --role roles/run.builder --condition None >/dev/null
+  --role roles/run.builder --condition None >/dev/null \
+  || echo "Skipped: no permission to change project roles. Fine when ${BUILD_SA} already has Editor."
 
 if [[ -n "$SAMPLE_FILE" ]]; then
   step "Uploading sample video to gs://${BUCKET}/${SAMPLE_VIDEO_PATH}"

@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import type { JsonModel } from "./interactions";
 import type { LinkId, NodeId } from "../sim/network";
 
 export const CHANGE_TYPES = [
@@ -55,7 +56,8 @@ const RULES = `Rules:
 - Use only node and link ids that appear in the summary. Never invent an id.
 - Keep changes small and realistic for Singapore roads.
 - Put anything that cannot be tested in traffic terms (shelters, crossings, lighting, comfort) in notTested, never in changes.
-- Never state an impact number (minutes, percentages, vehicles). Our traffic model computes every number.`;
+- Never state an impact number (minutes, percentages, vehicles). Our traffic model computes every number.
+- In titles, diagnosis and why, name junctions by the roads that meet there ("Commonwealth Ave West at Clementi Ave 3"), never by node or link ids. Ids go only inside change.`;
 
 export function buildSuggestPrompt(summary: BoxSummary): string {
   return `You are helping a Singapore traffic planner understand why roads in a box on the map jam, and suggest small road changes.
@@ -178,10 +180,11 @@ export function parseRefinement(text: string): { changes: RawChange[] } | null {
   return { changes: parseChanges(v.changes).changes.slice(0, 2) };
 }
 
-export function createSuggester(opts: { project: string; location: string; model: string }): Suggester {
-  const ai = new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
+export function createSuggester(opts: { project: string; location: string; model: string; call?: JsonModel }): Suggester {
+  const ai = opts.call ? undefined : new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
   const ask = async (prompt: string, schema: object) => {
-    const res = await ai.models.generateContent({
+    if (opts.call) return opts.call([{ text: prompt }], schema, 0.2);
+    const res = await ai!.models.generateContent({
       model: opts.model,
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       config: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.2 },

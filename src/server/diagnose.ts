@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import type { JsonModel } from "./interactions";
 import type { FastifyInstance } from "fastify";
 import type { Diagnosis, Evidence, JamCause, SignalTiming, TurnCount } from "../shared/types";
 import type { CheckInput } from "./gemini";
@@ -186,7 +187,11 @@ export function keepInTrim(d: Diagnosis, startSec: number, endSec: number): Diag
   return { ...d, causes: d.causes.map((c) => ({ ...c, evidence: c.evidence.filter(inside) })) };
 }
 
-export function createDiagnoser(opts: { project: string; location: string; model: string }): Diagnoser {
+export function createDiagnoser(opts: { project: string; location: string; model: string; call?: JsonModel }): Diagnoser {
+  if (opts.call) {
+    const call = opts.call;
+    return { diagnose: (input) => call(buildDiagnoseParts(input), SCHEMA, 0) };
+  }
   const ai = new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
   return {
     async diagnose(input) {

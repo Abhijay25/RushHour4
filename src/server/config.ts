@@ -7,6 +7,8 @@ export type Config = {
   location: string;
   bucket: string;
   geminiModel: string;
+  /** Set to call Gemini through the Interactions API with a key instead of Vertex AI. */
+  geminiApiKey?: string;
   sampleVideo: { path: string; mimeType: string; durationSec: number };
 };
 
@@ -52,6 +54,7 @@ export function loadConfig(env: Env): Config {
     location: get("GCP_LOCATION") ?? "us-central1",
     bucket,
     geminiModel,
+    geminiApiKey: get("GEMINI_API_KEY"),
     sampleVideo: { path: samplePath, mimeType: mimeType!, durationSec },
   };
 }

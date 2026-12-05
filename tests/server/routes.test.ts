@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { Readable } from "node:stream";
 import { buildApp, type Deps } from "../../src/server/app";
 
 function deps(): Deps {
@@ -48,5 +49,26 @@ describe("GET /sample.mp4", () => {
     });
     const res = await buildApp(d).inject({ method: "GET", url: "/sample.mp4" });
     expect(res.statusCode).toBe(502);
+  });
+
+  it("streams the asked-for bytes itself when the URL cannot be signed", async () => {
+    const d = deps();
+    d.storage.createReadUrl = vi.fn(async () => {
+      throw new Error("no signBlob permission");
+    });
+    const bytes = Buffer.from("0123456789");
+    d.storage.readRange = vi.fn(async (_path: string, start: number, end: number | undefined) => ({
+      size: bytes.length,
+      stream: Readable.from([bytes.subarray(start, (end ?? bytes.length - 1) + 1)]),
+    }));
+    const res = await buildApp(d).inject({ method: "GET", url: "/sample.mp4", headers: { range: "bytes=2-5" } });
+    expect(res.statusCode).toBe(206);
+    expect(res.body).toBe("2345");
+    expect(res.headers["content-range"]).toBe("bytes 2-5/10");
+    expect(res.headers["content-type"]).toBe("video/mp4");
+
+    const whole = await buildApp(d).inject({ method: "GET", url: "/sample.mp4" });
+    expect(whole.statusCode).toBe(200);
+    expect(whole.body).toBe("0123456789");
   });
 });

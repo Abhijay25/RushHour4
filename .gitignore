@@ -32,3 +32,5 @@ backend/uploads/
 .DS_Store
 .vscode/
 .idea/
+.fake-cloud/
+brag-output/

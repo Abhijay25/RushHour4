@@ -13,6 +13,8 @@ export interface Storage {
   /** Paths of the objects whose path starts with prefix. */
   list(prefix: string): Promise<string[]>;
   gsUri(path: string): string;
+  /** Streams part of an object, for serving video when URLs can't be signed. */
+  readRange?(path: string, start: number, end: number | undefined): Promise<{ size: number; stream: NodeJS.ReadableStream }>;
 }
 
 const READ_URL_TTL_MS = 60 * 60 * 1000;
@@ -59,5 +61,11 @@ export function createStorage(bucketName: string): Storage {
       return files.map((f) => f.name);
     },
     gsUri: (path) => `gs://${bucketName}/${path}`,
+    async readRange(path, start, end) {
+      const file = bucket.file(path);
+      const [meta] = await file.getMetadata();
+      const size = Number(meta.size);
+      return { size, stream: file.createReadStream({ start, end: Math.min(end ?? size - 1, size - 1) }) };
+    },
   };
 }

@@ -86,10 +86,32 @@ describe("createPlaceSearch", () => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(new Response("busy", { status: 503 }))
+      .mockResolvedValueOnce(new Response("busy", { status: 503 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(oneMap([clementiMrt])), { status: 200 }));
     const search = createPlaceSearch({ fetch: fetch as unknown as typeof globalThis.fetch });
     await expect(search.search("Clementi")).rejects.toThrow();
     await expect(search.search("Clementi")).resolves.toHaveLength(1);
+  });
+
+  it("asks OpenStreetMap's Nominatim when OneMap refuses, and keeps only Singapore places", async () => {
+    const nominatim = [
+      {
+        display_name: "Popular, 3155, Commonwealth Avenue West, Clementi Central, Clementi, West Region, Singapore, 129588, Singapore",
+        lat: "1.3149923",
+        lon: "103.7647564",
+        address: { postcode: "129588" },
+      },
+      { display_name: "Somewhere, Johor Bahru, Malaysia", lat: "1.46", lon: "103.2", address: {} },
+    ];
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("token needed", { status: 401 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(nominatim), { status: 200 }));
+    const search = createPlaceSearch({ fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(await search.search("clementi mall")).toEqual([
+      { label: "Popular, 3155, Commonwealth Avenue West, Clementi Central, Singapore 129588", postal: "129588", lat: 1.3149923, lng: 103.7647564 },
+    ]);
+    expect(String(fetch.mock.calls[1][0])).toContain("nominatim.openstreetmap.org/search?q=clementi%20mall&countrycodes=sg");
   });
 
   it("gives up after the timeout", async () => {

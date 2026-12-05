@@ -15,6 +15,7 @@ import { loadBoxNetwork } from "./overpass";
 import { createFakePlaceSearch, createPlaceSearch } from "./places";
 import { createSuggester } from "./suggest";
 import { createGemini } from "./gemini";
+import { createInteractionsModel, gcsReader } from "./interactions";
 import { createStorage } from "./storage";
 
 let config: Config;
@@ -29,14 +30,24 @@ const fakeStorage = config.fakeCloud
   ? createFakeStorage(process.env.FAKE_CLOUD_DIR || join(tmpdir(), "rushhour-fake-cloud"))
   : undefined;
 
+const geminiOpts = {
+  project: config.project,
+  location: config.location,
+  model: config.geminiModel,
+  call:
+    config.geminiApiKey && !config.fakeCloud
+      ? createInteractionsModel({ apiKey: config.geminiApiKey, model: config.geminiModel, readBytes: gcsReader() })
+      : undefined,
+};
+
 const deps: Deps = {
   storage: fakeStorage ?? createStorage(config.bucket),
   gemini: config.fakeCloud
     ? createFakeGemini()
-    : createGemini({ project: config.project, location: config.location, model: config.geminiModel }),
+    : createGemini(geminiOpts),
   diagnoser: config.fakeCloud
     ? createFakeDiagnoser()
-    : createDiagnoser({ project: config.project, location: config.location, model: config.geminiModel }),
+    : createDiagnoser(geminiOpts),
   sampleVideo: config.sampleVideo,
   places: config.fakeCloud ? createFakePlaceSearch() : createPlaceSearch({ fetch }),
 };
@@ -45,7 +56,7 @@ const storage = deps.storage;
 deps.boxes = {
   suggester: config.fakeCloud
     ? createFakeSuggester()
-    : createSuggester({ project: config.project, location: config.location, model: config.geminiModel }),
+    : createSuggester(geminiOpts),
   loadBoxNetwork: (bbox) => loadBoxNetwork(bbox, { fetch, storage }),
   speedsFromSegments,
   estimateDemand: (net, { hour, speeds }) => estimateDemand(net, { hour, speedsKmh: speeds ?? undefined }),
@@ -84,4 +95,4 @@ if (existsSync(join(dist, "index.html"))) {
 }
 
 await app.listen({ port: config.port, host: "0.0.0.0" });
-console.log(`Listening on :${config.port}${config.fakeCloud ? " (FAKE_CLOUD)" : ""}`);
+console.log(`Listening on :${config.port}${config.fakeCloud ? " (FAKE_CLOUD)" : ""}, Gemini via ${geminiOpts.call ? "Interactions API key" : "Vertex AI"}`);

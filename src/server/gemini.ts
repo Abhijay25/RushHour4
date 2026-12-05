@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import type { JsonModel } from "./interactions";
 import type { VideoCheck } from "../shared/types";
 import { parseCheck } from "../shared/videoCheck";
 
@@ -39,8 +40,8 @@ const SCHEMA = {
   required: ["ok", "junctionType", "trafficVisible", "cameraStable", "problems"],
 };
 
-export function createGemini(opts: { project: string; location: string; model: string }): Gemini {
-  const ai = new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
+export function createGemini(opts: { project: string; location: string; model: string; call?: JsonModel }): Gemini {
+  const ai = opts.call ? undefined : new GoogleGenAI({ vertexai: true, project: opts.project, location: opts.location });
   return {
     async checkVideo(input) {
       const parts: object[] = [
@@ -60,13 +61,17 @@ export function createGemini(opts: { project: string; location: string; model: s
       ].filter(Boolean).join("\n");
       parts.push({ text: context ? `${PROMPT}\n\n${context}` : PROMPT });
 
-      const res = await ai.models.generateContent({
-        model: opts.model,
-        contents: [{ role: "user", parts }],
-        config: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 },
-      });
-      const check = parseCheck(res.text ?? "");
-      if (!check) throw new Error(`Gemini returned malformed JSON: ${res.text}`);
+      const text = opts.call
+        ? await opts.call(parts, SCHEMA, 0)
+        : ((
+            await ai!.models.generateContent({
+              model: opts.model,
+              contents: [{ role: "user", parts }],
+              config: { responseMimeType: "application/json", responseSchema: SCHEMA, temperature: 0 },
+            })
+          ).text ?? "");
+      const check = parseCheck(text);
+      if (!check) throw new Error(`Gemini returned malformed JSON: ${text}`);
       return check;
     },
   };
