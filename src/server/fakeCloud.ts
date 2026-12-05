@@ -12,7 +12,8 @@ const UPLOAD_PREFIX = "/fake-gcs/upload/";
 const READ_PREFIX = "/fake-gcs/read/";
 const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
 
-type Session = { path: string; received: number; done: boolean; queue: Promise<unknown> };
+/** total is set by the first chunk; later requests must declare the same total. */
+type Session = { path: string; received: number; total?: number; done: boolean; queue: Promise<unknown> };
 
 export type FakeStorage = Storage & { dir: string; sessions: Map<string, Session> };
 
@@ -87,11 +88,13 @@ export function registerFakeCloud(storage: FakeStorage) {
 
       // One request at a time per session, so retried chunks cannot both pass the offset check.
       const work = session.queue.then(async () => {
+        if (session.total === undefined && !range.status && range.start === 0) session.total = range.total;
+        if (session.total !== undefined && range.total !== session.total) return "badTotal";
         if (!session.done && !range.status && range.start === session.received) {
           await appendFile(partFile, body);
           session.received += body.length;
         }
-        if (!session.done && session.received === range.total) {
+        if (!session.done && session.received === session.total) {
           // If this fails, received stays at total and the next PUT tries again.
           const target = resolve(storage.dir, session.path);
           await mkdir(dirname(target), { recursive: true });
@@ -100,7 +103,7 @@ export function registerFakeCloud(storage: FakeStorage) {
         }
       });
       session.queue = work.catch(() => {});
-      await work;
+      if ((await work) === "badTotal") return reply.code(400).send({ message: "Content-Range total does not match the upload." });
 
       if (session.done) return reply.code(200).send({ name: session.path });
       if (session.received > 0) reply.header("range", `bytes=0-${session.received - 1}`);

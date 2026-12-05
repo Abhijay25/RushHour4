@@ -105,6 +105,15 @@ describe("fake resumable upload", () => {
     expect(await readFile(join(dir, "uploads/u7/video.mp4"), "utf8")).toBe("abcdefghij");
   });
 
+  it("keeps the total from the first chunk and rejects requests that change it", async () => {
+    const url = await storage.createUploadUrl("uploads/u8/video.mp4", "video/mp4", undefined);
+    await put(url, "bytes 0-3/10", Buffer.from("abcd"));
+    expect((await put(url, "bytes */4")).statusCode).toBe(400);
+    expect((await put(url, "bytes 4-5/6", Buffer.from("ef"))).statusCode).toBe(400);
+    expect(await storage.exists("uploads/u8/video.mp4")).toBe(false);
+    expect((await put(url, "bytes */10")).headers.range).toBe("bytes=0-3");
+  });
+
   it("returns 404 for an unknown session", async () => {
     expect((await put("/fake-gcs/upload/nope", "bytes */10")).statusCode).toBe(404);
   });
