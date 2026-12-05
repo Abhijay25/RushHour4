@@ -6,6 +6,7 @@ import fastifyStatic from "@fastify/static";
 import type { FastifyInstance } from "fastify";
 import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
+import type { Suggester } from "./suggest";
 import type { VideoCheck } from "../shared/types";
 
 const UPLOAD_PREFIX = "/fake-gcs/upload/";
@@ -125,5 +126,32 @@ const CANNED_CHECK: VideoCheck = {
 export function createFakeGemini(delayMs = 3000): Gemini {
   return {
     checkVideo: () => new Promise((r) => setTimeout(() => r(structuredClone(CANNED_CHECK)), delayMs)),
+  };
+}
+
+/** Three changes on the box's own links (the last one deliberately invalid) and one idea that can't be tested. */
+export function createFakeSuggester(): Suggester {
+  return {
+    async suggest(summary) {
+      const first = summary.jams[0]?.linkId ?? summary.links[0]?.id ?? "no-link";
+      const second = summary.jams[1]?.linkId ?? summary.links.find((l) => l.id !== first)?.id ?? first;
+      return {
+        diagnosis: "Fake diagnosis: the busiest approach has more cars than its lanes can carry at this hour.",
+        changes: [
+          { title: "One more lane (fake)", why: "More room for the queue on the busiest road.", change: { type: "add_lane", link: first, count: 1 } },
+          { title: "Close for roadworks (fake)", why: "Shows where drivers go when this road closes.", change: { type: "close_road", link: second } },
+          {
+            title: "Slip road (fake, invalid)",
+            why: "Uses nodes that are not in the box, so it is dropped.",
+            change: { type: "split_road", from: "fake-node-1", to: "fake-node-2", lanes: 1 },
+          },
+        ],
+        notTested: [{ title: "Shade at the bus stop (fake)", why: "People wait in the sun; not something the traffic model can test." }],
+        dropped: [],
+      };
+    },
+    async refine() {
+      return [];
+    },
   };
 }

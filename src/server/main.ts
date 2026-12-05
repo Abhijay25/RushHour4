@@ -26,6 +26,15 @@ const deps: Deps = {
     ? createFakeGemini()
     : createGemini({ project: config.project, location: config.location, model: config.geminiModel }),
   sampleVideo: config.sampleVideo,
+  // TODO: register the box routes once the road network, demand and traffic model modules are on this branch.
+  // boxes: {
+  //   suggester: config.fakeCloud
+  //     ? createFakeSuggester()
+  //     : createSuggester({ project: config.project, location: config.location, model: config.geminiModel }),
+  //   loadBoxNetwork: (bbox) => loadBoxNetwork(bbox, { storage }),          // src/server/overpass.ts
+  //   speedsFromSegments, estimateDemand, calibrate,                         // src/sim/demand.ts
+  //   assign, validateChange, applyChange, score, rank, selectLink,        // src/sim/
+  // },
 };
 
 const app = buildApp(deps);
