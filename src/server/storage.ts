@@ -1,0 +1,35 @@
+import { Storage as GcsClient } from "@google-cloud/storage";
+
+export interface Storage {
+  /** A resumable upload session URL the browser can PUT chunks to directly. */
+  createUploadUrl(path: string, contentType: string, origin: string | undefined): Promise<string>;
+  exists(path: string): Promise<boolean>;
+  writeJson(path: string, data: unknown): Promise<void>;
+  readJson<T = unknown>(path: string): Promise<T | null>;
+  gsUri(path: string): string;
+}
+
+export function createStorage(bucketName: string): Storage {
+  const bucket = new GcsClient().bucket(bucketName);
+  return {
+    async createUploadUrl(path, contentType, origin) {
+      const [url] = await bucket.file(path).createResumableUpload({ metadata: { contentType }, origin });
+      return url;
+    },
+    async exists(path) {
+      const [e] = await bucket.file(path).exists();
+      return e;
+    },
+    async writeJson(path, data) {
+      await bucket.file(path).save(JSON.stringify(data), { contentType: "application/json" });
+    },
+    async readJson(path) {
+      const file = bucket.file(path);
+      const [e] = await file.exists();
+      if (!e) return null;
+      const [buf] = await file.download();
+      return JSON.parse(buf.toString("utf8"));
+    },
+    gsUri: (path) => `gs://${bucketName}/${path}`,
+  };
+}

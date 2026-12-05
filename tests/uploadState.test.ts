@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { initialState, reduce, type UploadState } from "../src/client/uploadState";
+
+const video = { fileName: "jam.mp4", mimeType: "video/mp4", sizeBytes: 180 * 1024 ** 2 };
+const goodCheck = {
+  ok: true,
+  junctionType: "4-way signalised",
+  trafficVisible: true,
+  cameraStable: true,
+  problems: [],
+};
+
+function selected(durationSec = 252): UploadState {
+  return reduce(initialState, { type: "select", video, durationSec });
+}
+
+function uploading(): UploadState {
+  return reduce(selected(), { type: "startUpload" });
+}
+
+describe("selecting a file", () => {
+  it("moves idle -> selected with the duration and the whole clip kept", () => {
+    const s = selected(252);
+    expect(s.status).toBe("selected");
+    if (s.status !== "selected") return;
+    expect(s.durationSec).toBe(252);
+    expect(s.trim).toEqual({ startSec: 0, endSec: 252 });
+  });
+
+  it("caps the default kept range at 10 minutes", () => {
+    const s = selected(900);
+    if (s.status !== "selected") throw new Error(s.status);
+    expect(s.trim).toEqual({ startSec: 0, endSec: 600 });
+  });
+
+  it("rejects a non-video locally with a reason", () => {
+    const s = reduce(initialState, {
+      type: "select",
+      video: { ...video, mimeType: "image/jpeg" },
+      durationSec: 0,
+    });
+    expect(s).toMatchObject({ status: "rejected", reason: "That's not a video. Pick an .mp4, .mov or .webm file." });
+  });
+
+  it("rejects a too-short clip locally", () => {
+    const s = reduce(initialState, { type: "select", video, durationSec: 12 });
+    expect(s.status).toBe("rejected");
+  });
+});
+
+describe("context", () => {
+  it("keeps the note, place and voice note on the selected state", () => {
+    let s = selected();
+    s = reduce(s, { type: "setNote", note: "every weekday 6-7pm" });
+    s = reduce(s, { type: "setPlace", place: "Clementi Ave 3" });
+    s = reduce(s, { type: "setVoice", voice: { mimeType: "audio/webm", sizeBytes: 1000, durationSec: 8 } });
+    expect(s).toMatchObject({
+      note: "every weekday 6-7pm",
+      place: "Clementi Ave 3",
+      voice: { durationSec: 8 },
+    });
+    s = reduce(s, { type: "setVoice", voice: undefined });
+    expect(s).toMatchObject({ voice: undefined });
+  });
+
+  it("blocks upload when the kept range is invalid", () => {
+    let s = selected();
+    s = reduce(s, { type: "setTrim", startSec: 100, endSec: 110 });
+    expect(s).toMatchObject({ status: "selected", trimError: expect.any(String) });
+    expect(reduce(s, { type: "startUpload" }).status).toBe("selected");
+  });
+});
+
+describe("uploading", () => {
+  it("progress updates the percentage and never goes backwards", () => {
+    let s = uploading();
+    s = reduce(s, { type: "progress", percent: 40 });
+    s = reduce(s, { type: "progress", percent: 25 });
+    expect(s).toMatchObject({ status: "uploading", percent: 40 });
+  });
+
+  it("a network error moves to retrying, not error", () => {
+    const s = reduce(uploading(), { type: "networkError" });
+    expect(s).toMatchObject({ status: "uploading", retrying: true });
+  });
+
+  it("progress after a retry clears the retrying flag", () => {
+    let s = reduce(uploading(), { type: "networkError" });
+    s = reduce(s, { type: "progress", percent: 50 });
+    expect(s).toMatchObject({ retrying: false, percent: 50 });
+  });
+
+  it("three failed retries move to error", () => {
+    let s = uploading();
+    for (let i = 0; i < 3; i++) s = reduce(s, { type: "networkError" });
+    expect(s).toMatchObject({ status: "error", retryable: true, uploaded: false });
+  });
+
+  it("upload done moves to checking", () => {
+    const s = reduce(uploading(), { type: "uploaded", uploadId: "u1" });
+    expect(s).toMatchObject({ status: "checking", uploadId: "u1" });
+  });
+});
+
+describe("Gemini check", () => {
+  function checking(): UploadState {
+    return reduce(uploading(), { type: "uploaded", uploadId: "u1" });
+  }
+
+  it("a good check moves to ready", () => {
+    expect(reduce(checking(), { type: "checked", check: goodCheck })).toMatchObject({
+      status: "ready",
+      check: goodCheck,
+    });
+  });
+
+  it("a rejection moves to rejected with Gemini's reason, and upload anyway moves to ready", () => {
+    const bad = { ...goodCheck, ok: false, cameraStable: false, problems: ["The camera moves a lot."] };
+    let s = reduce(checking(), { type: "checked", check: bad });
+    expect(s).toMatchObject({ status: "rejected", reason: "The camera moves a lot.", canOverride: true });
+    s = reduce(s, { type: "uploadAnyway" });
+    expect(s).toMatchObject({ status: "ready", uploadId: "u1" });
+  });
+
+  it("a failed check is retryable without re-uploading", () => {
+    const s = reduce(checking(), { type: "checkFailed", message: "Something went wrong on our side." });
+    expect(s).toMatchObject({ status: "error", retryable: true, uploaded: true, uploadId: "u1" });
+    expect(reduce(s, { type: "retry" })).toMatchObject({ status: "checking", uploadId: "u1" });
+  });
+});
+
+describe("cancel", () => {
+  it.each([
+    ["selected", () => selected()],
+    ["uploading", () => uploading()],
+    ["checking", () => reduce(uploading(), { type: "uploaded", uploadId: "u1" })],
+  ])("returns to idle from %s", (_name, make) => {
+    expect(reduce(make(), { type: "cancel" })).toEqual(initialState);
+  });
+});
