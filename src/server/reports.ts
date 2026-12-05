@@ -74,8 +74,16 @@ export async function findReportEntries(storage: Storage, box: Box, limit = MAX_
     .slice(0, limit);
 }
 
+/** About 100 m, so the public list doesn't give away exactly where a commuter stood. */
+const roundCoord = (n: number) => Math.round(n * 1000) / 1000;
+
+/** What planners see: the box test uses exact coordinates, the answer gives them rounded. */
 export async function findReports(storage: Storage, box: Box, limit = MAX_REPORTS): Promise<Report[]> {
-  return (await findReportEntries(storage, box, limit)).map(({ key: _key, ...report }) => report);
+  return (await findReportEntries(storage, box, limit)).map(({ key: _key, ...report }) => ({
+    ...report,
+    lat: roundCoord(report.lat),
+    lng: roundCoord(report.lng),
+  }));
 }
 
 export function registerReports(app: FastifyInstance, storage: Storage) {

@@ -126,6 +126,17 @@ describe("findReports", () => {
     expect(await findReports(m.storage, CLEMENTI)).toEqual([]);
   });
 
+  it("rounds coordinates to 3 decimals in the answer but tests the box with the exact ones, and keeps them exact in storage", async () => {
+    const m = memory();
+    // 1.31904 rounds to 1.319, the box's edge, but the exact point is outside it.
+    await diagnosed(m, A, 1.31904, 103.76449, "2026-12-05T01:00:00Z");
+    await diagnosed(m, B, 1.31449, 103.76451, "2026-12-05T02:00:00Z");
+    const found = await findReports(m.storage, CLEMENTI);
+    expect(found.map((r) => [r.uploadId, r.lat, r.lng])).toEqual([[B, 1.314, 103.765]]);
+    const c = check(1.31449, 103.76451);
+    expect(m.files.get(reportPath(B, checkKey(c)))).toMatchObject({ lat: 1.31449, lng: 103.76451 });
+  });
+
   it("includes points on the edge of the box", async () => {
     const m = memory();
     await diagnosed(m, A, 1.31, 103.76, "2026-12-05T01:00:00Z");
