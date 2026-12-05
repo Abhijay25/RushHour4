@@ -7,6 +7,7 @@
       "Content-Range",
       "Range",
       "x-goog-resumable",
+      "x-guploader-uploadid",
       "x-goog-generation",
       "x-goog-hash",
       "x-goog-stored-content-length",
