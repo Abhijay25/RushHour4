@@ -32,4 +32,17 @@ describe("rankJams", () => {
     const r = result({ long: 1000, slow: 1000 }, { long: 136, slow: 136 }, { long: 0.95, slow: 1.2 });
     expect(rankJams(net, r).map((j) => j.link.id)).toEqual(["slow", "long"]);
   });
+
+  it("breaks a delay tie on the unrounded fullness", () => {
+    // 95.1% and 95.4% both show as 0.95; the fuller one comes first though it is listed second.
+    const r = result({ long: 1000, slow: 1000 }, { long: 136, slow: 136 }, { long: 0.951, slow: 0.954 });
+    const jams = rankJams(net, r);
+    expect(jams.map((j) => j.link.id)).toEqual(["slow", "long"]);
+    expect(jams.map((j) => j.vc)).toEqual([0.95, 0.95]);
+  });
+
+  it("counts a link as a jam when its fullness rounds to 90% or more", () => {
+    const r = result({ long: 100, slow: 100, calm: 100 }, { long: 110, slow: 110, calm: 110 }, { long: 0.895, slow: 0.8949, calm: 0.9 });
+    expect(rankJams(net, r).map((j) => j.link.id).sort()).toEqual(["calm", "long"]);
+  });
 });

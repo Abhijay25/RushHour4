@@ -222,6 +222,38 @@ describe("POST /api/boxes", () => {
     expect(boxes.selectLink).toHaveBeenCalledTimes(4);
   });
 
+  it("lists the 5 jams with the most delay out of 6", async () => {
+    // Six 1000 m links at 36 km/h (100 s free flow); the fake doubles that, so delay is flow x 100 s.
+    const flows = [300, 900, 600, 1200, 150, 450];
+    const ids = flows.map((_, i) => `j${i}`);
+    const net: Network = {
+      nodes: ids.flatMap((id) => [{ id: `${id}a`, lat: 1.311, lng: 103.761 }, { id: `${id}b`, lat: 1.312, lng: 103.762 }]),
+      links: ids.map((id, i) => ({ id, from: `${id}a`, to: `${id}b`, lengthM: 1000, lanes: 1, freeSpeedKmh: 36, capacityPerLaneVph: 100, name: `Road ${i}` })),
+      bannedTurns: [], entries: [], exits: [],
+    };
+    const assign = vi.fn((n: Network) => {
+      const r = fakeAssign(n);
+      n.links.forEach((l, i) => {
+        r.linkFlows[l.id] = flows[i];
+        r.linkVc[l.id] = 2;
+      });
+      return r;
+    });
+    const { app } = setup({ loadBoxNetwork: vi.fn(async () => net), assign });
+    const body = await createBox(app);
+    expect(body.jams.map((j: { linkId: string }) => j.linkId)).toEqual(["j3", "j1", "j2", "j5", "j0"]);
+  });
+
+  it("keeps the segment with more delay when one road shows twice at the same fullness", async () => {
+    // bd and cd both "Clementi Ave 3" at 200%; bd has 920 x 27 s of delay, cd 500 x 24 s.
+    const net = network();
+    net.links.find((l) => l.id === "cd")!.name = "Clementi Ave 3";
+    const { app } = setup({ assign: allJammed(), loadBoxNetwork: vi.fn(async () => net) });
+    const body = await createBox(app);
+    const same = body.jams.filter((j: { name: string | null }) => j.name === "Clementi Ave 3");
+    expect(same.map((j: { linkId: string }) => j.linkId)).toEqual(["bd"]);
+  });
+
   it("leaves out a jam no trip pair uses", async () => {
     const { app } = setup({
       assign: allJammed(),
