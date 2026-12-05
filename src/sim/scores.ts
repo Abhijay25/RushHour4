@@ -8,7 +8,9 @@ export type Score = {
   topOdChanges: OdChange[];
   worstOd: OdChange | null;
   newHotspots: LinkId[];
-  unroutable: { from: NodeId; to: NodeId; vph: number }[];
+  // Trip pairs that had a route in the baseline and have none after the change. Their drivers
+  // drop out of the total, so a change that loses any cannot be ranked on its savings.
+  lostOds: { from: NodeId; to: NodeId; vph: number }[];
 };
 
 export const HOTSPOT_BEFORE_BELOW = 0.85;
@@ -40,15 +42,15 @@ export function score(baseline: AssignResult, after: AssignResult, net: Network)
     topOdChanges,
     worstOd: worst && strip(worst),
     newHotspots,
-    unroutable: after.unroutable,
+    lostOds: after.unroutable.filter((u) => baseline.odTimesSec.some((o) => o.from === u.from && o.to === u.to)),
   };
 }
 
 // Biggest saving first. A result with a new hotspot drops below hotspot-free results whose
-// totals are within 5 percentage points of it.
-export function rank<T extends Pick<Score, "totalVehHoursChangePct" | "newHotspots">>(results: T[]): T[] {
-  const key = (r: T) => r.totalVehHoursChangePct + (r.newHotspots.length > 0 ? HOTSPOT_RANK_MARGIN_PCT : 0);
-  return [...results].sort(
-    (a, b) => key(a) - key(b) || Number(a.newHotspots.length > 0) - Number(b.newHotspots.length > 0),
-  );
+// totals are within 5 percentage points of it. Results that lose a trip pair's route come last.
+export function rank<T extends Pick<Score, "totalVehHoursChangePct" | "newHotspots" | "lostOds">>(results: T[]): T[] {
+  const lost = (r: T) => Number(r.lostOds.length > 0);
+  const hot = (r: T) => Number(r.newHotspots.length > 0);
+  const key = (r: T) => r.totalVehHoursChangePct + hot(r) * HOTSPOT_RANK_MARGIN_PCT;
+  return [...results].sort((a, b) => lost(a) - lost(b) || key(a) - key(b) || hot(a) - hot(b));
 }
