@@ -481,7 +481,7 @@ export function ReadyScreen({ s, media, onContinue, onStartOver }: { s: Of<"read
           </>
         )}
         <NextCard title="Next: see why it jams">
-          Gemini watches the whole clip and points to the moments that cause the jam. About a minute.
+          Gemini watches the part you kept and points to the moments that cause the jam. About a minute.
         </NextCard>
       </div>
     </Screen>
