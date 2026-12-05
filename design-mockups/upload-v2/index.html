@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RushHour4 v2 mockup</title>
+<style>
+/* ===== RushHour4 tokens: paste into :root ===== */
+:root{
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-num: ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-xs:12px; --fs-sm:14px; --fs-md:16px; --fs-lg:20px; --fs-xl:26px;
+  --lh-tight:1.2; --lh:1.45;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px; --sp-6:32px;
+  --radius-sm:10px; --radius:16px; --radius-pill:999px;
+  --tap:48px; --tap-main:56px;
+
+  --bg:#F6F5F1; --surface:#FFFFFF; --surface-2:#EEEDE7; --border:#DEDCD3;
+  --text:#16171A; --text-2:#5C5F66; --text-3:#8A8D94;
+  --accent:#FFB020; --accent-press:#E89B0C; --on-accent:#16171A;   /* amber signal: main buttons */
+  --focus:#2F6BFF;
+  --go:#0E8A5F; --go-bg:#E3F4EC;
+  --wait:#B26B00; --wait-bg:#FFF1D6;
+  --stop:#C8321F; --stop-bg:#FCE7E3;
+  --scrim:rgba(0,0,0,.55);
+  --shadow: 0 -6px 20px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F1013; --surface:#1A1B20; --surface-2:#24262C; --border:#30323A;
+    --text:#F2F2F0; --text-2:#A9ACB3; --text-3:#7B7E86;
+    --accent:#FFB82E; --accent-press:#F0A515; --on-accent:#16171A;
+    --focus:#6E9BFF;
+    --go:#3DD39A; --go-bg:#11281F;
+    --wait:#FFC861; --wait-bg:#2E2410;
+    --stop:#FF7A66; --stop-bg:#331512;
+    --shadow: 0 -6px 20px rgba(0,0,0,.4);
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F1013; --surface:#1A1B20; --surface-2:#24262C; --border:#30323A;
+  --text:#F2F2F0; --text-2:#A9ACB3; --text-3:#7B7E86;
+  --accent:#FFB82E; --accent-press:#F0A515; --on-accent:#16171A;
+  --focus:#6E9BFF;
+  --go:#3DD39A; --go-bg:#11281F;
+  --wait:#FFC861; --wait-bg:#2E2410;
+  --stop:#FF7A66; --stop-bg:#331512;
+  --shadow: 0 -6px 20px rgba(0,0,0,.4);
+}
+/* ===== end tokens ===== */
+
+/* ===== app (v2) ===== */
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--font);font-size:var(--fs-md);line-height:var(--lh);color:var(--text);background:#7a7a7a;-webkit-text-size-adjust:100%}
+button,input,textarea{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.mock{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:#222;font:12px/1.2 system-ui;color:#fff}
+.mock button{background:#444;border:0;color:#fff;border-radius:12px;padding:6px 10px;cursor:pointer}
+.mock button[aria-pressed=true]{background:#FFB020;color:#000}
+.stage{display:flex;justify-content:center;padding:16px 0}
+.phone{width:390px;height:844px;background:var(--bg);border-radius:28px;overflow:hidden;position:relative;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.phone.narrow{width:320px;height:640px}
+@media (max-width:420px){.stage{padding:0}.phone,.phone.narrow{width:100%;height:calc(100dvh - 60px);border-radius:0}}
+
+/* screen shell: header, scrolling body, bar. min-height:0 is the fix for the bar floating mid-page */
+.screen{display:flex;flex-direction:column;height:100%}
+.topbar{flex:none;display:flex;align-items:center;gap:var(--sp-1);padding:var(--sp-1) var(--sp-2);min-height:52px}
+.topbar h1{flex:1;font-size:17px;font-weight:700;line-height:var(--lh-tight);margin:0;text-align:center}
+.topbar .side{width:72px;display:flex}
+.topbar .side.r{justify-content:flex-end}
+.textbtn{min-height:var(--tap);min-width:var(--tap);padding:0 var(--sp-2);border:0;background:none;color:var(--text-2);font-weight:600;font-size:var(--fs-md);border-radius:var(--radius-sm);cursor:pointer}
+.textbtn.accent{color:var(--text);text-decoration:underline;text-underline-offset:3px}
+.body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:var(--sp-2) var(--sp-4) var(--sp-6);display:flex;flex-direction:column;gap:var(--sp-5)}
+.body > *{flex:none}
+.body p{margin:0}
+.bar{flex:none;padding:var(--sp-3) var(--sp-4) calc(var(--sp-3) + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--border);display:flex;flex-direction:column;gap:var(--sp-1)}
+.main{width:100%;min-height:var(--tap-main);border:0;border-radius:var(--radius);background:var(--accent);color:var(--on-accent);font-size:17px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px}
+.main[aria-disabled=true]{background:var(--surface-2);color:var(--text-3)}
+.second{width:100%;min-height:var(--tap-main);border:1.5px solid var(--border);border-radius:var(--radius);background:var(--surface);font-size:17px;font-weight:700;cursor:pointer}
+.why{font-size:var(--fs-sm);color:var(--stop);text-align:center}
+.h2{font-size:var(--fs-xl);font-weight:800;line-height:var(--lh-tight);margin:0;letter-spacing:-.01em}
+.lead{font-size:17px;color:var(--text-2)}
+.hint{font-size:var(--fs-sm);color:var(--text-2)}
+.hint.err{color:var(--stop)}
+
+/* idle */
+.hero{border-radius:var(--radius);overflow:hidden;aspect-ratio:4/3;position:relative;background:#2b313b}
+.hero svg{width:100%;height:100%;display:block}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--sp-3)}
+.steps li{display:flex;gap:var(--sp-3);align-items:flex-start}
+.steps b{flex:none;width:28px;height:28px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;font-size:var(--fs-sm)}
+
+/* video + fields */
+.preview{position:relative;aspect-ratio:16/9;border-radius:var(--radius);overflow:hidden;background:#2b313b}
+.preview svg{width:100%;height:100%;display:block}
+.play{position:absolute;inset:0;margin:auto;width:56px;height:56px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:20px;cursor:pointer}
+.meta{position:absolute;left:var(--sp-2);bottom:var(--sp-2);background:rgba(0,0,0,.7);color:#fff;font-size:var(--fs-xs);font-weight:600;padding:3px 10px;border-radius:var(--radius-pill)}
+.field{display:flex;flex-direction:column;gap:var(--sp-2)}
+.label{font-size:var(--fs-md);font-weight:700}
+.label small{font-weight:400;color:var(--text-3);font-size:var(--fs-sm)}
+.input,.textarea{width:100%;min-height:52px;border:1.5px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);padding:var(--sp-3);font-size:16px}
+.input:focus,.textarea:focus{border-color:var(--text);outline:none}
+.textarea{min-height:96px;resize:none}
+.input::placeholder,.textarea::placeholder{color:var(--text-3)}
+
+/* address search (new) */
+.search{position:relative}
+.search .input{padding-left:44px;padding-right:44px}
+.search .ico{position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--text-3);pointer-events:none}
+.search .clear{position:absolute;right:2px;top:50%;transform:translateY(-50%);width:var(--tap);height:var(--tap);border:0;background:none;color:var(--text-3);font-size:20px;cursor:pointer}
+.results{list-style:none;margin:0;padding:0;background:var(--surface);border:1.5px solid var(--border);border-radius:var(--radius-sm);overflow:hidden}
+.results li{display:flex;gap:var(--sp-3);align-items:center;min-height:60px;padding:var(--sp-2) var(--sp-3);cursor:pointer}
+.results li + li{border-top:1px solid var(--border)}
+.results li[aria-selected=true]{background:var(--surface-2)}
+.results .pin{flex:none;width:32px;height:32px;border-radius:50%;background:var(--surface-2);display:grid;place-items:center;color:var(--text-2)}
+.results .t{font-weight:700;line-height:1.25}
+.results .a{font-size:var(--fs-sm);color:var(--text-2);line-height:1.3}
+.results mark{background:none;color:inherit;text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:3px;text-underline-offset:2px}
+.results .msg{cursor:default;color:var(--text-2);font-size:var(--fs-sm)}
+.locbtn{align-self:flex-start;display:flex;gap:8px;align-items:center;min-height:var(--tap);padding:0 var(--sp-3) 0 var(--sp-2);margin-left:calc(-1 * var(--sp-2));border:0;background:none;font-weight:700;color:var(--text);cursor:pointer;border-radius:var(--radius-sm)}
+.locbtn svg{color:var(--focus)}
+.picked{display:flex;gap:var(--sp-3);align-items:center;padding:var(--sp-3);background:var(--surface);border:1.5px solid var(--go);border-radius:var(--radius-sm)}
+.picked .pin{flex:none;width:40px;height:40px;border-radius:50%;background:var(--go-bg);color:var(--go);display:grid;place-items:center}
+.picked .grow{flex:1;min-width:0}
+.picked .t{font-weight:700;line-height:1.25}
+.picked .a{font-size:var(--fs-sm);color:var(--text-2)}
+.spin{flex:none;width:18px;height:18px;border:3px solid var(--text-3);border-right-color:transparent;border-radius:50%;animation:rot 1s linear infinite}
+@keyframes rot{to{transform:rotate(360deg)}}
+
+/* trim v2: bigger handles, label above, range as plain text */
+.trimhead{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-3)}
+.trimhead .v{font-size:var(--fs-sm);color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.trimwrap{padding:0 14px}
+.trim{position:relative;height:60px;border-radius:12px;background:repeating-linear-gradient(90deg,#46505f 0 30px,#3a4250 30px 32px);touch-action:none}
+.trim .out{position:absolute;top:0;bottom:0;background:rgba(0,0,0,.6)}
+.trim .out.l{left:0;border-radius:12px 0 0 12px}.trim .out.r{right:0;border-radius:0 12px 12px 0}
+.trim .keep{position:absolute;top:-3px;bottom:-3px;border:3px solid var(--accent);border-radius:8px}
+.handle{position:absolute;top:50%;width:56px;height:72px;transform:translate(-50%,-50%);border:0;background:none;cursor:ew-resize;display:grid;place-items:center;z-index:2}
+.handle::before{content:"";width:22px;height:66px;border-radius:8px;background:var(--accent);box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.handle::after{content:"";position:absolute;width:3px;height:22px;border-radius:2px;background:var(--on-accent);opacity:.55}
+.ticks{display:flex;justify-content:space-between;font-size:var(--fs-xs);color:var(--text-3);font-variant-numeric:tabular-nums;padding:0 14px}
+
+/* voice */
+.voice{display:flex;align-items:center;gap:var(--sp-3);background:var(--surface);border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-2);min-height:64px;width:100%;text-align:left;cursor:pointer}
+.round{flex:none;width:var(--tap);height:var(--tap);border-radius:50%;border:0;display:grid;place-items:center;background:var(--surface-2);font-size:18px}
+.voice .grow{flex:1}
+
+/* progress screens */
+.center{flex:1;display:flex;flex-direction:column;justify-content:center;gap:var(--sp-5);padding:0 var(--sp-5) var(--sp-6)}
+.clip{display:flex;gap:var(--sp-3);align-items:center;padding:var(--sp-3);background:var(--surface);border-radius:var(--radius-sm);border:1px solid var(--border)}
+.thumb{flex:none;width:64px;height:40px;border-radius:6px;background:#3a4250}
+.clip .t{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clip .grow{min-width:0}
+.big{font-size:48px;font-weight:800;line-height:1;margin:0;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.track{height:14px;border-radius:var(--radius-pill);background:var(--surface-2);overflow:hidden}
+.fill{height:100%;background:var(--accent);border-radius:inherit}
+.nums{display:flex;justify-content:space-between;font-size:var(--fs-sm);color:var(--text-2);font-variant-numeric:tabular-nums;margin-top:8px}
+.scan{height:14px;border-radius:var(--radius-pill);background:linear-gradient(90deg,var(--surface-2) 0 30%,var(--accent) 50%,var(--surface-2) 70%) 0 0/300% 100%;animation:scan 1.6s linear infinite}
+@keyframes scan{from{background-position:100% 0}to{background-position:-100% 0}}
+
+/* result screens */
+.status{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;font-size:30px;font-weight:800}
+.status.go{background:var(--go-bg);color:var(--go)}.status.wait{background:var(--wait-bg);color:var(--wait)}.status.stop{background:var(--stop-bg);color:var(--stop)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:var(--sp-4);margin:0;list-style:none}
+.rows{padding:0 var(--sp-4)}
+.rows li{display:flex;gap:var(--sp-3);align-items:center;min-height:56px}
+.rows li + li{border-top:1px solid var(--border)}
+.rows .k{flex:1;color:var(--text-2)}
+.rows .v{font-weight:700}
+.rows .no{color:var(--wait)}
+.tip{font-size:var(--fs-sm);color:var(--text-2);margin-top:2px}
+
+/* diagnosis v2 */
+.answer{background:var(--surface);border-radius:var(--radius);padding:var(--sp-4);border-left:6px solid var(--accent)}
+.answer .eyebrow{font-size:var(--fs-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-2);display:flex;justify-content:space-between}
+.answer p{font-size:19px;line-height:1.35;font-weight:700;margin-top:6px}
+.pill{font-size:var(--fs-xs);font-weight:700;padding:2px 10px;border-radius:var(--radius-pill);background:var(--surface-2);color:var(--text-2);text-transform:none;letter-spacing:0}
+.sect{font-size:var(--fs-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text-2);margin:0 0 calc(-1*var(--sp-3))}
+.cause{display:flex;flex-direction:column;gap:var(--sp-3)}
+.cause .n{display:flex;gap:var(--sp-3);align-items:flex-start}
+.cause .n b{flex:none;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:grid;place-items:center;font-size:var(--fs-sm)}
+.cause h3{font-size:17px;margin:2px 0 0;line-height:1.3}
+.moments{display:flex;flex-direction:column;gap:var(--sp-2);margin:0;padding:0;list-style:none}
+.moment{display:flex;gap:var(--sp-3);align-items:center;width:100%;min-height:56px;padding:var(--sp-2);border:0;border-radius:var(--radius-sm);background:var(--surface-2);text-align:left;cursor:pointer}
+.moment .ts{flex:none;display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;border-radius:var(--radius-pill);background:var(--accent);color:var(--on-accent);font-weight:700;font-variant-numeric:tabular-nums}
+.moment span:last-child{font-size:var(--fs-sm);line-height:1.35}
+.stickyvid{position:sticky;top:0;z-index:3;margin:0 calc(-1*var(--sp-4));padding:0 var(--sp-4) var(--sp-2);background:var(--bg)}
+.flows{display:flex;flex-direction:column;gap:var(--sp-3)}
+.flow .row1{display:flex;justify-content:space-between;font-size:var(--fs-sm);margin-bottom:6px}
+.flow .row1 b{font-weight:700}
+.flow .bars{display:flex;height:28px;border-radius:6px;overflow:hidden;font-size:var(--fs-xs);font-weight:700}
+.flow .bars span{display:flex;align-items:center;justify-content:center;min-width:28px}
+.flow .L{background:var(--surface-2);color:var(--text)}.flow .S{background:#5c6b80;color:#fff}.flow .R{background:var(--accent);color:var(--on-accent)}
+.legend{display:flex;gap:var(--sp-4);font-size:var(--fs-xs);color:var(--text-2)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.lights{display:flex;gap:var(--sp-3)}
+.lights div{flex:1;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:var(--sp-3)}
+.lights b{display:block;font-size:24px;font-variant-numeric:tabular-nums}
+.lights span{font-size:var(--fs-sm);color:var(--text-2)}
+.sheet-scrim{position:absolute;inset:0;background:var(--scrim);display:flex;align-items:flex-end;z-index:10}
+.sheet{width:100%;background:var(--surface);border-radius:20px 20px 0 0;padding:var(--sp-5) var(--sp-4) var(--sp-4);display:flex;flex-direction:column;gap:var(--sp-2)}
+.sheet h2{font-size:var(--fs-lg);margin:0 0 var(--sp-2)}
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="mock" role="toolbar" aria-label="Mockup screens">
+  <button data-s="idle">1 Start</button>
+  <button data-s="sel">2 Your clip</button>
+  <button data-s="typing">2 Address: typing</button>
+  <button data-s="picked">2 Address: picked</button>
+  <button data-s="locating">2 Locating</button>
+  <button data-s="denied">2 Location off</button>
+  <button data-s="up">3 Uploading</button>
+  <button data-s="check">4 Checking</button>
+  <button data-s="ready">5 Ready</button>
+  <button data-s="rej">6 Rejected</button>
+  <button data-s="err">7 Error</button>
+  <button data-s="diag">8 Why it jams</button>
+  <span style="flex:1"></span>
+  <button id="w">Width: 390</button>
+  <button id="t">Theme: auto</button>
+</div>
+
+<div class="stage"><div class="phone" id="phone">
+
+<!-- 1 START -->
+<section class="screen" data-v="idle">
+  <header class="topbar"><div class="side"></div><h1>RushHour4</h1><div class="side r"></div></header>
+  <div class="body">
+    <div class="hero" aria-hidden="true">
+      <svg viewBox="0 0 400 300"><rect width="400" height="300" fill="#2b313b"/><rect y="120" width="400" height="60" fill="#4a5361"/><rect x="170" width="60" height="300" fill="#4a5361"/>
+      <g fill="#FFB020"><rect x="20" y="128" width="26" height="14" rx="3"/><rect x="52" y="128" width="26" height="14" rx="3"/><rect x="84" y="128" width="26" height="14" rx="3"/><rect x="116" y="128" width="26" height="14" rx="3"/><rect x="148" y="128" width="16" height="14" rx="3"/></g>
+      <g fill="#cfd3da"><rect x="250" y="158" width="26" height="14" rx="3"/><rect x="330" y="158" width="26" height="14" rx="3"/><rect x="178" y="20" width="14" height="26" rx="3"/><rect x="208" y="230" width="14" height="26" rx="3"/></g>
+      <circle cx="245" cy="105" r="9" fill="#C8321F"/><text x="20" y="40" fill="#fff" font-size="20" font-weight="700" font-family="system-ui">Every day, 6 to 7 pm</text></svg>
+    </div>
+    <div class="field">
+      <p class="h2">Show us the junction that jams</p>
+      <p class="lead">Film it for 30 seconds or more. We find out why it jams and share it with the planners who can fix it.</p>
+    </div>
+    <ol class="steps">
+      <li><b>1</b><span>Film from a bridge or a pavement, phone held still</span></li>
+      <li><b>2</b><span>Say where it is</span></li>
+      <li><b>3</b><span>See why it jams in about a minute</span></li>
+    </ol>
+  </div>
+  <div class="bar">
+    <label class="main">&#127909; Film or pick a video<input type="file" accept="video/*" class="hidden"></label>
+    <button class="textbtn accent" style="align-self:center">Try our sample video</button>
+  </div>
+</section>
+
+<!-- 2 YOUR CLIP -->
+<section class="screen hidden" data-v="sel">
+  <header class="topbar"><div class="side"><button class="textbtn">Cancel</button></div><h1>Your clip</h1><div class="side r"></div></header>
+  <div class="body" id="selbody">
+    <div class="preview"><svg viewBox="0 0 320 180" aria-hidden="true"><rect width="320" height="180" fill="#2b313b"/><rect y="70" width="320" height="40" fill="#4a5361"/><rect x="140" width="40" height="180" fill="#4a5361"/><g fill="#FFB020"><rect x="20" y="76" width="18" height="10" rx="2"/><rect x="44" y="76" width="18" height="10" rx="2"/><rect x="68" y="76" width="18" height="10" rx="2"/><rect x="92" y="76" width="18" height="10" rx="2"/></g><rect x="200" y="94" width="18" height="10" rx="2" fill="#cfd3da"/></svg>
+      <button class="play" aria-label="Play preview">&#9654;</button><span class="meta">4:12 · 180 MB</span></div>
+
+    <!-- WHERE: moved up, it's what planners search on -->
+    <div class="field" id="where">
+      <label class="label" for="addr">Where is this junction?</label>
+      <div class="search" id="w-search">
+        <svg class="ico" width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2m0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12"/></svg>
+        <input class="input" id="addr" role="combobox" aria-expanded="false" aria-controls="res" aria-autocomplete="list" placeholder="Road, junction or postal code" autocomplete="off" enterkeyhint="search">
+        <button class="clear hidden" id="clr" aria-label="Clear search">&#10005;</button>
+      </div>
+      <ul class="results hidden" id="res" role="listbox" aria-label="Addresses">
+        <li role="option" aria-selected="true" data-pick><span class="pin">&#9679;</span><div><div class="t"><mark>Clementi Ave 3</mark> / Commonwealth Ave West</div><div class="a">Junction · Clementi, 129588</div></div></li>
+        <li role="option" data-pick><span class="pin">&#9679;</span><div><div class="t"><mark>Clementi Ave 3</mark></div><div class="a">Road · Clementi</div></div></li>
+        <li role="option" data-pick><span class="pin">&#9679;</span><div><div class="t">Blk 431 <mark>Clementi Ave 3</mark></div><div class="a">Clementi, 120431</div></div></li>
+        <li role="option" data-pick><span class="pin">&#9679;</span><div><div class="t"><mark>Clementi Ave 3</mark> Bus Stop (17171)</div><div class="a">Opp Clementi Stn</div></div></li>
+      </ul>
+      <div class="picked hidden" id="w-picked">
+        <span class="pin">&#10003;</span>
+        <div class="grow"><div class="t">Clementi Ave 3 / Commonwealth Ave West</div><div class="a">Clementi, 129588</div></div>
+        <button class="textbtn" id="chg">Change</button>
+      </div>
+      <button class="locbtn" id="w-loc"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8m-1-7h2v3.1A8 8 0 0 1 19.9 11H23v2h-3.1A8 8 0 0 1 13 19.9V23h-2v-3.1A8 8 0 0 1 4.1 13H1v-2h3.1A8 8 0 0 1 11 4.1zm1 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12"/></svg>Use my location</button>
+      <div class="hint hidden" id="w-locating" style="display:flex;gap:8px;align-items:center"><span class="spin"></span>Finding where you are...</div>
+      <div class="hint hidden" id="w-denied">Location is off for this site. Search for the road instead.</div>
+      <div class="hint" id="w-hint">Planners find your report by this place. Optional.</div>
+    </div>
+
+    <div class="field">
+      <div class="trimhead"><span class="label">Keep the part with the jam</span><span class="v">0:30 to 3:30 · 3 min</span></div>
+      <div class="trimwrap"><div class="trim" role="group" aria-label="Trim">
+        <div class="out l" style="width:12%"></div><div class="out r" style="width:17%"></div>
+        <div class="keep" style="left:12%;right:17%"></div>
+        <button class="handle" style="left:12%" role="slider" aria-label="Start" aria-valuetext="0 minutes 30 seconds"></button>
+        <button class="handle" style="left:83%" role="slider" aria-label="End" aria-valuetext="3 minutes 30 seconds"></button>
+      </div></div>
+      <div class="ticks"><span>0:00</span><span>4:12</span></div>
+      <div class="hint">Keep 30 seconds to 10 minutes.</div>
+    </div>
+
+    <div class="field">
+      <label class="label" for="note">What happens here? <small>optional</small></label>
+      <textarea class="textarea" id="note" placeholder="When does it jam, and which lane backs up?"></textarea>
+      <button class="voice"><span class="round">&#127908;</span><span class="grow"><b>Or say it</b><br><span class="hint">Tap to record, up to 2 minutes</span></span></button>
+    </div>
+  </div>
+  <div class="bar"><button class="main" data-go="up">Upload</button></div>
+</section>
+
+<!-- 3 UPLOADING -->
+<section class="screen hidden" data-v="up">
+  <header class="topbar"><div class="side"></div><h1>Uploading</h1><div class="side r"></div></header>
+  <div class="center">
+    <div class="clip"><div class="thumb"></div><div class="grow"><div class="t">Clementi Ave 3 / Commonwealth Ave West</div><div class="hint">0:30 to 3:30 · voice note</div></div></div>
+    <div aria-live="polite"><p class="big">62%</p><p class="hint" style="margin-top:8px">Keep this page open.</p></div>
+    <div><div class="track" role="progressbar" aria-valuenow="62" aria-valuemin="0" aria-valuemax="100" aria-label="Upload progress"><div class="fill" style="width:62%"></div></div>
+    <div class="nums"><span>112 of 180 MB</span><span>about 40s left</span></div></div>
+  </div>
+  <div class="bar"><button class="second">Cancel upload</button></div>
+</section>
+
+<!-- 4 CHECKING -->
+<section class="screen hidden" data-v="check">
+  <header class="topbar"><div class="side"></div><h1>Checking</h1><div class="side r"></div></header>
+  <div class="center">
+    <div class="clip"><div class="thumb"></div><div class="grow"><div class="t">Clementi Ave 3 / Commonwealth Ave West</div><div class="hint">0:30 to 3:30</div></div></div>
+    <div class="scan" aria-hidden="true"></div>
+    <div aria-live="polite"><p class="h2">Checking the video...</p><p class="hint" style="margin-top:8px">Looking for the junction and the traffic. Up to 20 seconds.</p></div>
+  </div>
+  <div class="bar"><button class="second">Cancel</button></div>
+</section>
+
+<!-- 5 READY -->
+<section class="screen hidden" data-v="ready">
+  <header class="topbar"><div class="side"></div><h1>Clip checked</h1><div class="side r"></div></header>
+  <div class="body">
+    <div class="status go" aria-hidden="true">&#10003;</div>
+    <div class="field"><p class="h2">Looks good</p><p class="lead">A 4-way junction with traffic lights, traffic clearly visible.</p></div>
+    <ul class="card rows">
+      <li><span class="k">Junction</span><span class="v">4-way, signalised</span></li>
+      <li><span class="k">Traffic</span><span class="v">Clearly visible</span></li>
+      <li><span class="k">Camera</span><span class="v">Steady</span></li>
+    </ul>
+  </div>
+  <div class="bar"><button class="main" data-go="diag">See why it jams</button><button class="textbtn" style="align-self:center">Check another video</button></div>
+</section>
+
+<!-- 6 REJECTED -->
+<section class="screen hidden" data-v="rej">
+  <header class="topbar"><div class="side"></div><h1>Clip checked</h1><div class="side r"></div></header>
+  <div class="body">
+    <div class="status wait" aria-hidden="true">!</div>
+    <div class="field"><p class="h2">This clip may not work</p><p class="lead">A better clip gives a better answer.</p></div>
+    <ul class="card rows">
+      <li style="flex-direction:column;align-items:flex-start;justify-content:center;padding:12px 0"><b>The camera moves a lot.</b><span class="tip">Hold the phone still, or rest it on the railing.</span></li>
+      <li style="flex-direction:column;align-items:flex-start;justify-content:center;padding:12px 0"><b>Only one road is in view.</b><span class="tip">Step back so all the roads into the junction show.</span></li>
+    </ul>
+  </div>
+  <div class="bar"><button class="main" data-go="idle">Pick another video</button><button class="textbtn" style="align-self:center">Upload anyway</button></div>
+</section>
+
+<!-- 7 ERROR -->
+<section class="screen hidden" data-v="err">
+  <header class="topbar"><div class="side"></div><h1>Not finished</h1><div class="side r"></div></header>
+  <div class="body">
+    <div class="status stop" aria-hidden="true">&#10005;</div>
+    <div class="field"><p class="h2">Something went wrong on our side.</p><p class="lead">Your video is saved, so you won't need to upload it again.</p></div>
+  </div>
+  <div class="bar"><button class="main">Try again</button><button class="textbtn" style="align-self:center">Start over</button></div>
+</section>
+
+<!-- 8 DIAGNOSIS -->
+<section class="screen hidden" data-v="diag">
+  <header class="topbar"><div class="side"><button class="textbtn" data-go="ready">&#8249; Back</button></div><h1>Why it jams</h1><div class="side r"></div></header>
+  <div class="body" style="padding-top:0">
+    <div class="stickyvid"><div class="preview"><svg viewBox="0 0 320 180" aria-hidden="true"><rect width="320" height="180" fill="#2b313b"/><rect y="70" width="320" height="40" fill="#4a5361"/><rect x="140" width="40" height="180" fill="#4a5361"/><g fill="#FFB020"><rect x="20" y="76" width="18" height="10" rx="2"/><rect x="44" y="76" width="18" height="10" rx="2"/><rect x="68" y="76" width="18" height="10" rx="2"/><rect x="92" y="76" width="18" height="10" rx="2"/><rect x="116" y="76" width="18" height="10" rx="2"/></g></svg><button class="play" aria-label="Play">&#9654;</button><span class="meta">0:03 / 0:32</span></div></div>
+    <div class="answer">
+      <div class="eyebrow"><span>In short</span><span class="pill">Medium confidence</span></div>
+      <p>Right-turning cars overflow a short turn pocket and block the inner straight lane.</p>
+    </div>
+    <p class="sect">2 causes</p>
+    <article class="card cause">
+      <div class="n"><b>1</b><h3>Short right-turn pocket</h3></div>
+      <p class="hint" style="font-size:15px">The pocket holds about 6 cars. Longer queues spill into the inner straight lane and stop it.</p>
+      <ul class="moments">
+        <li><button class="moment"><span class="ts">&#9654; 0:03</span><span>The right-turn queue reaches past the end of the pocket.</span></button></li>
+        <li><button class="moment"><span class="ts">&#9654; 0:10</span><span>Straight-ahead cars wait behind it on a green light.</span></button></li>
+      </ul>
+    </article>
+    <article class="card cause">
+      <div class="n"><b>2</b><h3>Bus pulling out of the stop</h3></div>
+      <p class="hint" style="font-size:15px">A bus leaving the stop just before the junction cuts across the outer lane.</p>
+      <ul class="moments"><li><button class="moment"><span class="ts">&#9654; 0:21</span><span>Bus 96 pulls out and two lanes stop.</span></button></li></ul>
+    </article>
+    <p class="sect">Vehicles in 30 seconds</p>
+    <div class="card flows">
+      <div class="flow"><div class="row1"><b>From the bottom of the frame</b><span>78</span></div><div class="bars"><span class="L" style="flex:9">9</span><span class="S" style="flex:46">46</span><span class="R" style="flex:23">23</span></div></div>
+      <div class="flow"><div class="row1"><b>From the left of the frame</b><span>42</span></div><div class="bars"><span class="L" style="flex:4">4</span><span class="S" style="flex:31">31</span><span class="R" style="flex:7">7</span></div></div>
+      <div class="legend"><span><i style="background:var(--surface-2);border:1px solid var(--border)"></i>Left</span><span><i style="background:#5c6b80"></i>Straight</span><span><i style="background:var(--accent)"></i>Right</span></div>
+    </div>
+    <p class="sect">Traffic lights</p>
+    <div class="lights"><div><b>120 s</b><span>Full cycle</span></div><div><b>40 s</b><span>Green, from the bottom</span></div></div>
+  </div>
+  <div class="bar"><button class="second">Check another video</button></div>
+</section>
+
+</div></div>
+
+<script>
+const $=s=>document.querySelector(s), ph=$("#phone");
+const views={idle:"idle",sel:"sel",typing:"sel",picked:"sel",locating:"sel",denied:"sel",up:"up",check:"check",ready:"ready",rej:"rej",err:"err",diag:"diag"};
+function where(m){
+  const typing=m==="typing", picked=m==="picked";
+  $("#w-search").classList.toggle("hidden",picked);
+  $("#addr").value=typing?"clementi ave 3":"";
+  $("#addr").setAttribute("aria-expanded",typing);
+  $("#clr").classList.toggle("hidden",!typing);
+  $("#res").classList.toggle("hidden",!typing);
+  $("#w-picked").classList.toggle("hidden",!picked);
+  $("#w-loc").classList.toggle("hidden",typing||picked||m==="locating");
+  $("#w-locating").classList.toggle("hidden",m!=="locating");
+  $("#w-denied").classList.toggle("hidden",m!=="denied");
+  $("#w-hint").classList.toggle("hidden",typing||picked||m==="locating"||m==="denied");
+}
+function show(s){
+  document.querySelectorAll("[data-v]").forEach(v=>v.classList.toggle("hidden",v.dataset.v!==views[s]));
+  if(views[s]==="sel") where(s);
+  document.querySelectorAll("[data-s]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.s===s));
+  history.replaceState(null,"","#"+s);
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-s]");if(b){show(b.dataset.s);return}
+  const g=e.target.closest("[data-go]");if(g){show(g.dataset.go);return}
+  if(e.target.closest("[data-pick]")){show("picked");return}
+  if(e.target.closest("#chg")||e.target.closest("#clr")){show("sel");return}
+  if(e.target.closest("#w-loc")){show("locating");setTimeout(()=>show("picked"),1200);return}
+});
+$("#addr").addEventListener("input",e=>{ if(e.target.value.length>=2){ $("#res").classList.remove("hidden");$("#clr").classList.remove("hidden");$("#w-loc").classList.add("hidden");$("#w-hint").classList.add("hidden")} });
+$("#w").onclick=e=>{ph.classList.toggle("narrow");e.target.textContent="Width: "+(ph.classList.contains("narrow")?"320":"390")};
+const th=["auto","light","dark"];let ti=0;
+$("#t").onclick=e=>{ti=(ti+1)%3;th[ti]==="auto"?document.documentElement.removeAttribute("data-theme"):document.documentElement.setAttribute("data-theme",th[ti]);e.target.textContent="Theme: "+th[ti]};
+const q=new URLSearchParams(location.search);
+if(q.get("theme"))document.documentElement.setAttribute("data-theme",q.get("theme"));
+if(q.get("w")==="320")ph.classList.add("narrow");
+show(location.hash.slice(1)||"idle");
+</script>
+</body>
+</html>
