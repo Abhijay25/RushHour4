@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { assign } from "../../src/sim/assign";
 import type { Demand, Link, LinkId, Network, RoadNode } from "../../src/sim/network";
 import { applyTurnCounts, calibrate, estimateDemand, speedsFromSegments, type AssignFn } from "../../src/sim/demand";
 
@@ -186,5 +187,68 @@ describe("speedsFromSegments", () => {
 
   it("averages several segments on one link", () => {
     expect(speedsFromSegments(cross, [along(1.315, 103.761, 103.762, 30), along(1.315, 103.762, 103.764, 50)])).toEqual({ "W-J": 40 });
+  });
+});
+
+describe("estimateDemand reachability", () => {
+  it("sends no trips to an exit that cannot be reached, so the model routes all of it", () => {
+    // Two separate one-way roads across the box.
+    const a1 = node("a1", 1.312, 103.76); const a2 = node("a2", 1.312, 103.77);
+    const b1 = node("b1", 1.318, 103.77); const b2 = node("b2", 1.318, 103.76);
+    const net: Network = {
+      nodes: [a1, a2, b1, b2],
+      links: [road("a", a1, a2, { osmWayId: 1 }), road("b", b1, b2, { osmWayId: 2 })],
+      bannedTurns: [], entries: ["a1", "b1"], exits: ["a2", "b2"],
+    };
+    const d = estimateDemand(net, { hour: 8 });
+    expect(d.map((r) => `${r.from}>${r.to}`).sort()).toEqual(["a1>a2", "b1>b2"]);
+    const result = assign(net, d);
+    expect(result.unroutable).toEqual([]);
+    expect(result.linkFlows.a).toBeCloseTo(2520, 6);
+  });
+
+  it("sends no trips to an exit only reachable through a banned turn", () => {
+    const net: Network = { ...cross, bannedTurns: [{ from: "W-J", to: "J-N" }] };
+    const fromW = rowsFrom(estimateDemand(net, { hour: 8 }), "W");
+    expect(fromW.map((r) => r.to).sort()).toEqual(["E", "S"]);
+    expect(total(fromW)).toBeCloseTo(2520, 6);
+    expect(assign(net, estimateDemand(net, { hour: 8 })).unroutable).toEqual([]);
+  });
+});
+
+describe("estimateDemand on a road with a low limit", () => {
+  const slow: Network = { ...cross, links: cross.links.map((l) => (l.id === "W-J" ? { ...l, freeSpeedKmh: 30 } : l)) };
+  it("uses Greenshields just above half the free speed and capacity just below it", () => {
+    // 16 of 30: density 150 x (1 - 16/30) = 70 per lane, flow 16 x 70 = 1120 per lane, 2 lanes.
+    expect(total(rowsFrom(estimateDemand(slow, { speedsKmh: { "W-J": 16 }, hour: 12 }), "W"))).toBeCloseTo(2240, 6);
+    expect(total(rowsFrom(estimateDemand(slow, { speedsKmh: { "W-J": 14 }, hour: 12 }), "W"))).toBeCloseTo(3600, 6);
+  });
+});
+
+describe("calibrate ties and the real model", () => {
+  it("keeps scale 1 when every scale fits equally well", () => {
+    const A = node("A", 1.315, 103.76);
+    const B = node("B", 1.315, 103.77);
+    const net: Network = { nodes: [A, B], links: [road("A-B", A, B, { lengthM: 1000 })], bannedTurns: [], entries: ["A"], exits: ["B"] };
+    expect(calibrate(net, [], { "A-B": 60 }, (n, d) => assign(n, d))).toEqual({ scale: 1, matchPct: 100 });
+  });
+
+  it("finds a known scale with the real assignment on two competing routes", () => {
+    const O = node("O", 1.315, 103.76); const M1 = node("M1", 1.318, 103.765); const M2 = node("M2", 1.312, 103.765);
+    const D = node("D", 1.315, 103.77);
+    const net: Network = {
+      nodes: [O, M1, M2, D],
+      links: [
+        road("O-M1", O, M1, { lengthM: 600, lanes: 1 }), road("M1-D", M1, D, { lengthM: 600, lanes: 1 }),
+        road("O-M2", O, M2, { lengthM: 800, lanes: 1 }), road("M2-D", M2, D, { lengthM: 800, lanes: 1 }),
+      ],
+      bannedTurns: [], entries: ["O"], exits: ["D"],
+    };
+    const demand: Demand = [{ from: "O", to: "D", vph: 2000 }];
+    const times = assign(net, [{ from: "O", to: "D", vph: 2000 * 1.3 }]).linkTimesSec;
+    const observed = Object.fromEntries(net.links.map((l) => [l.id, (l.lengthM / times[l.id]) * 3.6]));
+    const result = calibrate(net, demand, observed, (n, d) => assign(n, d));
+    expect(result.scale).toBeCloseTo(1.3, 1);
+    expect(result.matchPct).toBe(100);
   });
 });

@@ -54,7 +54,8 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
     if (!entry) continue;
     const links = outOf(id);
     const flow = links.reduce((s, l) => s + entryFlowVph(l, opts.hour, opts.speedsKmh?.[l.id]), 0);
-    const targets = exits.filter((x) => !sameRoad(net, entry, x.node, links, x.links));
+    const reached = reachableNodes(net, id);
+    const targets = exits.filter((x) => reached.has(x.node.id) && !sameRoad(net, entry, x.node, links, x.links));
     const weights = targets.map((x) => x.links.reduce((s, l) => s + laneCapacity(l), 0));
     const sum = weights.reduce((s, w) => s + w, 0);
     if (flow <= 0 || sum <= 0) continue;
@@ -63,6 +64,27 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
     });
   }
   return demand;
+}
+
+/** Nodes a driver can reach from a node, with banned turns and U-turns left out. */
+function reachableNodes(net: Network, from: NodeId): Set<NodeId> {
+  const banned = new Set(net.bannedTurns.map((t) => turnKey(t.from, t.to)));
+  const outOf = new Map<NodeId, Link[]>();
+  for (const l of net.links) outOf.set(l.from, [...(outOf.get(l.from) ?? []), l]);
+  const seen = new Set<LinkId>();
+  const stack = [...(outOf.get(from) ?? [])];
+  for (const l of stack) seen.add(l.id);
+  const reached = new Set<NodeId>();
+  while (stack.length) {
+    const link = stack.pop()!;
+    reached.add(link.to);
+    for (const next of outOf.get(link.to) ?? []) {
+      if (seen.has(next.id) || isUTurn(link, next) || banned.has(turnKey(link.id, next.id))) continue;
+      seen.add(next.id);
+      stack.push(next);
+    }
+  }
+  return reached;
 }
 
 /** Fastest free-flow route from one node to another as link ids, with banned turns and U-turns left out. */
@@ -146,13 +168,16 @@ export function calibrate(
   const error = (scale: number) =>
     modelSpeeds(scale).reduce((s, m, i) => s + ((m - observed[i][1]) / observed[i][1]) ** 2, 0);
 
-  // A coarse scan, then golden-section search around the best point.
+  // A coarse scan that includes 1, then golden-section search around the best point. On a tie the scale
+  // nearer 1 wins, so a flat fit leaves demand as estimated.
   const step = 0.1;
-  let best = SCALE_MIN;
-  let bestErr = Infinity;
-  for (let s = SCALE_MIN; s <= SCALE_MAX + 1e-9; s += step) {
+  const same = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a), Math.abs(b));
+  let best = 1;
+  let bestErr = error(1);
+  for (let i = 0; i <= Math.round((SCALE_MAX - SCALE_MIN) / step); i++) {
+    const s = Math.round((SCALE_MIN + i * step) * 10) / 10;
     const e = error(s);
-    if (e < bestErr) [best, bestErr] = [s, e];
+    if ((e < bestErr && !same(e, bestErr)) || (same(e, bestErr) && Math.abs(s - 1) < Math.abs(best - 1))) [best, bestErr] = [s, e];
   }
   let lo = Math.max(SCALE_MIN, best - step);
   let hi = Math.min(SCALE_MAX, best + step);
@@ -177,7 +202,8 @@ export function calibrate(
     }
   }
   const refined = (lo + hi) / 2;
-  const scale = error(refined) <= bestErr ? refined : best;
+  const refinedErr = error(refined);
+  const scale = refinedErr < bestErr && !same(refinedErr, bestErr) ? refined : best;
 
   const model = modelSpeeds(scale);
   const matched = model.filter((m, i) => Math.abs(m - observed[i][1]) / observed[i][1] <= MATCH_WITHIN).length;
