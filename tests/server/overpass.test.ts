@@ -67,4 +67,14 @@ describe("loadBoxNetwork", () => {
     await expect(loadBoxNetwork(box, d)).rejects.toThrow(/429/);
     expect(storage.writeJson).not.toHaveBeenCalled();
   });
+
+  it("caches nothing when the answer cannot be built into a network, and fetches again next time", async () => {
+    let calls = 0;
+    const broken = JSON.stringify({ elements: [{ type: "way", id: 1, tags: { highway: "primary" } }] });
+    const { fetch, storage, d } = deps(() => new Response(calls++ === 0 ? broken : fixtureText, { status: 200 }));
+    await expect(loadBoxNetwork(box, d)).rejects.toThrow();
+    expect(storage.writeJson).not.toHaveBeenCalled();
+    expect((await loadBoxNetwork(box, d)).links).toHaveLength(12);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
 });

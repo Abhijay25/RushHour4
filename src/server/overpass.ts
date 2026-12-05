@@ -48,18 +48,20 @@ export async function loadBoxNetwork(bbox: BBox, deps: OverpassDeps): Promise<Ne
   checkBox(bbox);
   const box = round(bbox);
   const path = cachePath(box);
-  let json = await deps.storage.readJson<OverpassJson>(path);
-  if (!json) {
-    const res = await deps.fetch(OVERPASS_URL, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "RushHour4-hackathon" },
-      body: new URLSearchParams({ data: overpassQuery(box) }).toString(),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`Overpass answered ${res.status}.`);
-    json = (await res.json()) as OverpassJson;
-    if (!Array.isArray(json?.elements)) throw new Error("Overpass answered without elements.");
-    await deps.storage.writeJson(path, json);
-  }
-  return networkFromOverpass(json, box);
+  const cached = await deps.storage.readJson<OverpassJson>(path);
+  if (cached) return networkFromOverpass(cached, box);
+
+  const res = await deps.fetch(OVERPASS_URL, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "RushHour4-hackathon" },
+    body: new URLSearchParams({ data: overpassQuery(box) }).toString(),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Overpass answered ${res.status}.`);
+  const json = (await res.json()) as OverpassJson;
+  if (!Array.isArray(json?.elements)) throw new Error("Overpass answered without elements.");
+  // Build first, so an answer we cannot read is never cached.
+  const net = networkFromOverpass(json, box);
+  await deps.storage.writeJson(path, json);
+  return net;
 }
