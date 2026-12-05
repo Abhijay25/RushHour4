@@ -109,6 +109,16 @@ describe("validateChange", () => {
     expect(validateChange(net, change, bbox)).toEqual(rejected(/type/i));
   });
 
+  it.each<[string, string, RegExp]>([
+    ["a type that is an object", '{"type":{"toString":null}}', /type/i],
+    ["a link that is an object", '{"type":"add_lane","link":{"toString":null}}', /link/i],
+    ["turn links that are objects", '{"type":"ban_turn","from":{"toString":null},"to":"ab"}', /link/i],
+    ["split nodes that are objects", '{"type":"split_road","from":"A","to":{"toString":null},"lanes":1}', /node/i],
+    ["a link that is an array", '{"type":"close_road","link":["ab"]}', /link/i],
+  ])("rejects malformed JSON with %s, without throwing", (_label, json, reason) => {
+    expect(validateChange(net, JSON.parse(json), bbox)).toEqual(rejected(reason));
+  });
+
   it.each<[string, unknown, RegExp]>([
     ["unknown link", { type: "add_lane", link: "zz" }, /link/i],
     ["count not a whole number", { type: "add_lane", link: "ab", count: 1.5 }, /count/i],

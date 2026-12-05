@@ -33,6 +33,8 @@ const CHANGE_TYPES = [
 
 const valid: Validation = { ok: true };
 const reject = (reason: string): Validation => ({ ok: false, reason });
+// Only checked strings go into a reason; anything else could throw when turned into text.
+const show = (v: unknown): string => (typeof v === "string" ? v : "(not a string)");
 const isPositiveInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
 
 // Checks a change that may have come from outside (Gemini JSON) against the network. Never throws.
@@ -40,14 +42,14 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
   if (typeof change !== "object" || change === null) return reject("Change must be an object with a type.");
   const c = change as Record<string, unknown>;
   if (typeof c.type !== "string" || !CHANGE_TYPES.includes(c.type)) {
-    return reject(`Unknown change type: ${String(c.type)}.`);
+    return reject(`Unknown change type: ${show(c.type)}.`);
   }
   const linkOf = (key: string) => net.links.find((l) => l.id === c[key]);
 
   switch (c.type) {
     case "signal_green_share": {
       const l = linkOf("link");
-      if (!l) return reject(`Unknown link: ${String(c.link)}.`);
+      if (!l) return reject(`Unknown link: ${show(c.link)}.`);
       if (typeof c.share !== "number" || !(c.share >= 0.1 && c.share <= 0.8)) {
         return reject("Green share must be a number from 0.1 to 0.8.");
       }
@@ -60,7 +62,7 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
     case "add_lane":
     case "remove_lane": {
       const l = linkOf("link");
-      if (!l) return reject(`Unknown link: ${String(c.link)}.`);
+      if (!l) return reject(`Unknown link: ${show(c.link)}.`);
       if (c.count !== undefined && !isPositiveInt(c.count)) return reject("Lane count must be a whole number of 1 or more.");
       const count = (c.count as number | undefined) ?? 1;
       if (c.type === "remove_lane" && l.lanes - count < 1) {
@@ -72,8 +74,8 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
     case "allow_turn": {
       const from = linkOf("from");
       const to = linkOf("to");
-      if (!from) return reject(`Unknown link: ${String(c.from)}.`);
-      if (!to) return reject(`Unknown link: ${String(c.to)}.`);
+      if (!from) return reject(`Unknown link: ${show(c.from)}.`);
+      if (!to) return reject(`Unknown link: ${show(c.to)}.`);
       if (from.to !== to.from) return reject(`Links ${from.id} and ${to.id} do not meet at a junction.`);
       if (isUTurn(from, to)) return reject("U-turns are never allowed in the model, so they cannot be banned or allowed.");
       const banned = net.bannedTurns.some((t) => t.from === from.id && t.to === to.id);
@@ -84,8 +86,8 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
     case "split_road": {
       const from = net.nodes.find((n) => n.id === c.from);
       const to = net.nodes.find((n) => n.id === c.to);
-      if (!from) return reject(`Unknown node: ${String(c.from)}.`);
-      if (!to) return reject(`Unknown node: ${String(c.to)}.`);
+      if (!from) return reject(`Unknown node: ${show(c.from)}.`);
+      if (!to) return reject(`Unknown node: ${show(c.to)}.`);
       if (from.id === to.id) return reject("A split road must join two different nodes, not the same one.");
       if (!inBox(from, bbox) || !inBox(to, bbox)) return reject("Both ends of a split road must be inside the box.");
       const distance = distanceM(from, to);
@@ -97,7 +99,7 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
     }
     case "close_road": {
       const l = linkOf("link");
-      if (!l) return reject(`Unknown link: ${String(c.link)}.`);
+      if (!l) return reject(`Unknown link: ${show(c.link)}.`);
       if (c.lanes === undefined) return valid;
       if (c.lanes !== 1) return reject("close_road lanes must be 1 (one lane), or left out to close the whole road.");
       if (l.lanes <= 1) return reject(`Link ${l.id} has one lane; close the whole road instead.`);
@@ -105,7 +107,7 @@ export function validateChange(net: Network, change: unknown, bbox: BBox): Valid
     }
     case "reverse_lane_peak": {
       const l = linkOf("link");
-      if (!l) return reject(`Unknown link: ${String(c.link)}.`);
+      if (!l) return reject(`Unknown link: ${show(c.link)}.`);
       const opposite = oppositeOf(net, l);
       if (!opposite) return reject(`Link ${l.id} has no opposite-direction link to take a lane from.`);
       if (opposite.lanes <= 1) return reject(`The opposite link ${opposite.id} has only one lane.`);
