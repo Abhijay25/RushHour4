@@ -1,4 +1,4 @@
-import { capacityVph, freeTimeSec, isUTurn, turnKey } from "./network";
+import { capacityVph, freeTimeSec, isUTurn, signalisedNodes, turnKey } from "./network";
 import type { Demand, Link, LinkId, Network, NodeId } from "./network";
 
 export type CostFn = (link: Link, flowVph: number) => number;
@@ -28,8 +28,8 @@ export type AssignResult = {
   iterations: number;
 };
 
-export function bprTimeSec(link: Link, flowVph: number): number {
-  const capacity = capacityVph(link);
+export function bprTimeSec(link: Link, flowVph: number, endsAtSignal = false): number {
+  const capacity = capacityVph(link, endsAtSignal);
   const ratio = capacity > 0 ? flowVph / capacity : flowVph > 0 ? Infinity : 0;
   return freeTimeSec(link) * (1 + 0.15 * ratio ** 4);
 }
@@ -37,7 +37,8 @@ export function bprTimeSec(link: Link, flowVph: number): number {
 type Trip = { from: NodeId; to: NodeId; vph: number; paths: Map<string, { links: number[]; weight: number }> };
 
 export function assign(net: Network, demand: Demand, opts: AssignOptions = {}): AssignResult {
-  const costFn = opts.costFn ?? bprTimeSec;
+  const signals = signalisedNodes(net);
+  const costFn: CostFn = opts.costFn ?? ((l, flow) => bprTimeSec(l, flow, signals.has(l.to)));
   const maxIterations = opts.maxIterations ?? 200;
   const tolerance = opts.gapTolerance ?? 0.005;
   const graph = buildGraph(net);
@@ -99,7 +100,7 @@ export function assign(net: Network, demand: Demand, opts: AssignOptions = {}): 
   links.forEach((l, i) => {
     linkFlows[l.id] = flows[i];
     linkTimesSec[l.id] = times[i];
-    const capacity = capacityVph(l);
+    const capacity = capacityVph(l, signals.has(l.to));
     linkVc[l.id] = capacity > 0 ? flows[i] / capacity : flows[i] > 0 ? Infinity : 0;
     vehSec += flows[i] * times[i];
   });

@@ -12,8 +12,19 @@ export type Turn = { from: LinkId; to: LinkId };        // allowed movements at 
 export type Network = { nodes: RoadNode[]; links: Link[]; bannedTurns: Turn[]; entries: NodeId[]; exits: NodeId[] };
 export type Demand = { from: NodeId; to: NodeId; vph: number }[];
 
-export function capacityVph(link: Link): number {
-  return link.lanes * link.capacityPerLaneVph * (link.greenShare ?? 1);
+export const DEFAULT_GREEN_SHARE = 0.45;
+
+// An approach to a signalised junction with no green share of its own gets the default.
+export function greenShareOf(link: Link, endsAtSignal: boolean): number {
+  return link.greenShare ?? (endsAtSignal ? DEFAULT_GREEN_SHARE : 1);
+}
+
+export function capacityVph(link: Link, endsAtSignal = false): number {
+  return link.lanes * link.capacityPerLaneVph * greenShareOf(link, endsAtSignal);
+}
+
+export function signalisedNodes(net: Network): Set<NodeId> {
+  return new Set(net.nodes.filter((n) => n.signalised).map((n) => n.id));
 }
 
 export function freeTimeSec(link: Link): number {

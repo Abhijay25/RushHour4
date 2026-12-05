@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { assign } from "../../src/sim/assign";
 import { applyChange } from "../../src/sim/changes";
 import type { Demand, Link } from "../../src/sim/network";
-import { grid, link, network } from "./helpers";
+import { grid, link, network, node } from "./helpers";
 
 describe("assign", () => {
   it("puts all flow on a single link, with the BPR travel time", () => {
@@ -23,6 +23,32 @@ describe("assign", () => {
     const result = assign(net, [{ from: "A", to: "B", vph: 500 }]);
     // capacity 1000 x 0.5 = 500, so v/c = 1
     expect(result.linkTimesSec.ab).toBeCloseTo(100 * 1.15, 6);
+  });
+
+  describe("signalised approach with no green share of its own", () => {
+    const signalised = () =>
+      network([link("ab", "A", "B")], { nodes: [node("A"), node("B", 1.3, 103.8, true)] });
+    const demand: Demand = [{ from: "A", to: "B", vph: 400 }];
+
+    it("runs at the default 0.45 share", () => {
+      const result = assign(signalised(), demand);
+      expect(result.linkVc.ab).toBeCloseTo(400 / 450, 6);
+      expect(result.linkTimesSec.ab).toBeCloseTo(100 * (1 + 0.15 * (400 / 450) ** 4), 6);
+    });
+
+    it("gets less full when its green share is raised to 0.8", () => {
+      const raised = applyChange(signalised(), { type: "signal_green_share", link: "ab", share: 0.8 });
+      expect(assign(raised, demand).linkVc.ab).toBeCloseTo(0.5, 6);
+    });
+
+    it("applies to a new split road that ends at a signal", () => {
+      const net = signalised();
+      const split = applyChange(net, { type: "split_road", from: "A", to: "B", lanes: 1 });
+      const added = split.links.find((l) => l.id.startsWith("split:"))!;
+      const result = assign(split, demand);
+      const capacity = 1800 * 0.45;
+      expect(result.linkVc[added.id]).toBeCloseTo(result.linkFlows[added.id] / capacity, 6);
+    });
   });
 
   it("splits flow 50/50 over two identical parallel routes", () => {
