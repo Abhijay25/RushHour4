@@ -8,11 +8,11 @@ import { VoiceRow } from "./VoiceRow";
 
 type Of<S extends UploadState["status"]> = Extract<UploadState, { status: S }>;
 type Dispatch = (a: Action) => void;
-type ClipInfo = Partial<Pick<Of<"selected">, "video" | "trim" | "place" | "voice">>;
+export type ClipInfo = Partial<Pick<Of<"selected">, "video" | "trim" | "place" | "voice">>;
 
 export const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm,video/*";
 
-function Screen({ title, onCancel, cancelLabel, children, bar }: {
+export function Screen({ title, onCancel, cancelLabel, children, bar }: {
   title: string;
   onCancel?: () => void;
   cancelLabel?: string;
@@ -57,7 +57,7 @@ export function Sheet({ title, keep, discard, onKeep, onDiscard }: {
   );
 }
 
-function ClipRow({ s, poster }: { s: ClipInfo; poster?: string }) {
+export function ClipRow({ s, poster }: { s: ClipInfo; poster?: string }) {
   const trim = s.trim ? `${clock(s.trim.startSec)} to ${clock(s.trim.endSec)}` : "";
   const extra = s.voice ? `${trim} · voice note` : trim;
   return (
@@ -356,7 +356,7 @@ function CheckRow({ ok, icon, label, yes }: { ok: boolean; icon: string; label: 
 }
 
 // 5. ready
-export function ReadyScreen({ s, onStartOver }: { s: Of<"ready">; onStartOver: () => void }) {
+export function ReadyScreen({ s, onContinue, onStartOver }: { s: Of<"ready">; onContinue: () => void; onStartOver: () => void }) {
   const c = s.check;
   const junction = c?.junctionType.trim() ?? "";
   return (
@@ -364,8 +364,10 @@ export function ReadyScreen({ s, onStartOver }: { s: Of<"ready">; onStartOver: (
       title="Looks good"
       bar={
         <>
-          <div className="hint next">Next: Gemini explains why it jams. Coming soon.</div>
-          <button type="button" className="main" onClick={onStartOver}>
+          <button type="button" className="main" onClick={onContinue}>
+            See why it jams
+          </button>
+          <button type="button" className="textbtn" onClick={onStartOver}>
             Check another video
           </button>
         </>

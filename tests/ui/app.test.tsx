@@ -93,9 +93,8 @@ describe("sample video", () => {
 });
 
 describe("ready screen", () => {
-  it("says what comes next and goes back to the start", () => {
+  it("goes back to the start", () => {
     render(<App initial={{ status: "ready", uploadId: "u1", check, ...draft }} />);
-    expect(screen.getByText("Next: Gemini explains why it jams. Coming soon.")).toBeTruthy();
     click("Check another video");
     expect(title()).toBe("RushHour4");
   });
