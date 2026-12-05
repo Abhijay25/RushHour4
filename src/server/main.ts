@@ -9,7 +9,8 @@ import { applyChange, validateChange } from "../sim/changes";
 import { calibrate, estimateDemand, speedsFromSegments } from "../sim/demand";
 import { rank, score } from "../sim/scores";
 import { selectLink } from "../sim/whereItGoes";
-import { createFakeGemini, createFakeStorage, createFakeSuggester, registerFakeCloud } from "./fakeCloud";
+import { createDiagnoser } from "./diagnose";
+import { createFakeDiagnoser, createFakeGemini, createFakeStorage, createFakeSuggester, registerFakeCloud } from "./fakeCloud";
 import { loadBoxNetwork } from "./overpass";
 import { createSuggester } from "./suggest";
 import { createGemini } from "./gemini";
@@ -32,6 +33,9 @@ const deps: Deps = {
   gemini: config.fakeCloud
     ? createFakeGemini()
     : createGemini({ project: config.project, location: config.location, model: config.geminiModel }),
+  diagnoser: config.fakeCloud
+    ? createFakeDiagnoser()
+    : createDiagnoser({ project: config.project, location: config.location, model: config.geminiModel }),
   sampleVideo: config.sampleVideo,
 };
 

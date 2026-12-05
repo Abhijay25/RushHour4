@@ -15,10 +15,12 @@ import {
 import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
 import { registerBoxes, type BoxDeps } from "./boxes";
+import { registerDiagnose, type Diagnoser } from "./diagnose";
 
 export type Deps = {
   storage: Storage;
   gemini: Gemini;
+  diagnoser?: Diagnoser;
   sampleVideo: { path: string; mimeType: string; durationSec: number };
   boxes?: BoxDeps;
 };
@@ -141,6 +143,8 @@ export function buildApp(deps: Deps) {
   });
 
   if (deps.boxes) registerBoxes(app, deps.storage, deps.boxes);
+
+  if (deps.diagnoser) registerDiagnose(app, { storage: deps.storage, diagnoser: deps.diagnoser });
 
   return app;
 }
