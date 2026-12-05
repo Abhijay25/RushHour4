@@ -1,10 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const generateContent = vi.fn();
+vi.mock("@google/genai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@google/genai")>()),
+  GoogleGenAI: class {
+    models = { generateContent };
+  },
+}));
+
 import {
   buildRefinePrompt,
   buildSuggestPrompt,
   CHANGE_TYPES,
   parseRefinement,
   parseSuggestion,
+  createSuggester,
   type BoxSummary,
 } from "../../src/server/suggest";
 
@@ -44,13 +54,19 @@ describe("buildSuggestPrompt", () => {
 describe("buildRefinePrompt", () => {
   it("shows the ranked results and allows at most 2 changes", () => {
     const prompt = buildRefinePrompt(summary, [
-      { id: "c1", title: "Extra lane", change: { type: "add_lane", link: "L-cwa-east", count: 1 }, totalVehHoursChangePct: -12, newHotspots: ["L-x"] },
+      { id: "c1", title: "Extra lane", change: { type: "add_lane", link: "L-cwa-east", count: 1 }, totalVehHoursChangePct: -12, newHotspots: ["L-x"], lostTrips: 0 },
     ]);
     expect(prompt).toContain("Extra lane");
     expect(prompt).toContain("-12");
     expect(prompt).toContain("L-x");
     expect(prompt).toContain("at most 2");
     for (const type of CHANGE_TYPES) expect(prompt).toContain(type);
+  });
+
+  it("explains that lost trips make a saving unreal", () => {
+    const prompt = buildRefinePrompt(summary, []);
+    expect(prompt).toContain("lostTrips");
+    expect(prompt).toContain("drop out of the total");
   });
 });
 
@@ -67,7 +83,7 @@ describe("parseSuggestion", () => {
     );
     expect(parsed).toEqual({
       diagnosis: "Right turners block the eastbound approach.",
-      changes: [{ title: "Longer right arrow", why: "Clears the queue", change: { type: "signal_green_share", link: "L-cwa-east", share: 0.6 } }],
+      changes: [{ title: "Longer right arrow", why: "Clears the queue", change: { type: "signal_green_share", link: "L-cwa-east", share: 0.6, from: null } }],
       notTested: [{ title: "Shelter", why: "Shade at the stop" }],
       dropped: [],
     });
@@ -101,6 +117,24 @@ describe("parseSuggestion", () => {
     const parsed = parseSuggestion(JSON.stringify({ diagnosis: "d", changes: [{ title: "t", change: { type: "close_road", link: "L1" } }] }));
     expect(parsed?.notTested).toEqual([]);
     expect(parsed?.changes).toEqual([{ title: "t", why: "", change: { type: "close_road", link: "L1" } }]);
+  });
+});
+
+describe("createSuggester", () => {
+  it("does not put the model's text in the error when the answer is malformed", async () => {
+    generateContent.mockResolvedValue({ text: "{ not json, echoing No shade at the bus stop" });
+    const suggester = createSuggester({ project: "p", location: "l", model: "m" });
+    const err = await suggester.suggest(summary).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).not.toContain("No shade");
+    const refineErr = await suggester.refine(summary, []).catch((e: Error) => e);
+    expect((refineErr as Error).message).not.toContain("No shade");
+  });
+
+  it("returns the parsed suggestion for a well-formed answer", async () => {
+    generateContent.mockResolvedValue({ text: JSON.stringify({ diagnosis: "d", changes: [], notTested: [] }) });
+    const suggester = createSuggester({ project: "p", location: "l", model: "m" });
+    await expect(suggester.suggest(summary)).resolves.toEqual({ diagnosis: "d", changes: [], notTested: [], dropped: [] });
   });
 });
 

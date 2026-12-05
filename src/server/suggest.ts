@@ -35,7 +35,14 @@ export type NotTested = { title: string; why: string };
 export type Dropped = { title: string; reason: string };
 export type RawSuggestion = { diagnosis: string; changes: RawChange[]; notTested: NotTested[]; dropped: Dropped[] };
 
-export type TestedSummary = { id: string; title: string; change: unknown; totalVehHoursChangePct: number; newHotspots: LinkId[] };
+export type TestedSummary = {
+  id: string;
+  title: string;
+  change: unknown;
+  totalVehHoursChangePct: number;
+  newHotspots: LinkId[];
+  lostTrips: number;
+};
 
 export interface Suggester {
   suggest(summary: BoxSummary): Promise<RawSuggestion>;
@@ -66,6 +73,8 @@ export function buildRefinePrompt(summary: BoxSummary, results: TestedSummary[])
   return `You suggested road changes for a box on a Singapore map, and our traffic model tested them.
 Here are the results, best first. totalVehHoursChangePct is the change in total time all drivers spend in the box (negative is better).
 newHotspots are links that were fine before and are near full after.
+lostTrips is how many start-to-end trip pairs can no longer reach their exit after the change. Those drivers drop out of the total,
+so a result with lostTrips above 0 has not really saved time, however negative its percentage. Do not build on it.
 Propose at most 2 refined changes that could do better, for example a variant that avoids a new hotspot.
 Return an empty changes list if nothing is worth refining.
 
@@ -131,11 +140,11 @@ function parseJson(text: string): Record<string, unknown> | null {
   }
 }
 
-/** Keeps only the menu's fields, so validateChange sees what the model would apply. */
+/** Keeps only the menu's fields, nulls included, so validateChange rejects what it would reject from anyone else. */
 function pickChange(change: unknown): unknown {
   if (!isObject(change)) return change;
   const out: Record<string, unknown> = {};
-  for (const k of CHANGE_FIELDS) if (change[k] !== undefined && change[k] !== null) out[k] = change[k];
+  for (const k of CHANGE_FIELDS) if (change[k] !== undefined) out[k] = change[k];
   return out;
 }
 
@@ -183,13 +192,13 @@ export function createSuggester(opts: { project: string; location: string; model
     async suggest(summary) {
       const text = await ask(buildSuggestPrompt(summary), SUGGEST_SCHEMA);
       const parsed = parseSuggestion(text);
-      if (!parsed) throw new Error(`Gemini returned malformed suggestions: ${text}`);
+      if (!parsed) throw new Error("Gemini returned malformed suggestions.");
       return parsed;
     },
     async refine(summary, results) {
       const text = await ask(buildRefinePrompt(summary, results), REFINE_SCHEMA);
       const parsed = parseRefinement(text);
-      if (!parsed) throw new Error(`Gemini returned malformed refinements: ${text}`);
+      if (!parsed) throw new Error("Gemini returned malformed refinements.");
       return parsed.changes;
     },
   };

@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import { buildApp, type Deps } from "../../src/server/app";
 import { createFakeSuggester } from "../../src/server/fakeCloud";
 import type { BoxDeps, SpeedSegment } from "../../src/server/boxes";
-import type { RawSuggestion } from "../../src/server/suggest";
+import { parseSuggestion, type RawSuggestion } from "../../src/server/suggest";
 import type { AssignResult } from "../../src/sim/assign";
 import type { Change } from "../../src/sim/changes";
 import { rank, type Score } from "../../src/sim/scores";
+import { validateChange } from "../../src/sim/changes";
 import type { Network } from "../../src/sim/network";
 
 // A box about 1 km x 1 km around Clementi.
@@ -48,12 +49,13 @@ function fakeAssign(net: Network): AssignResult {
   return { linkFlows, linkTimesSec, linkVc, odTimesSec: [], odPaths: [], unroutable: [], totalVehHours, gap: 0, iterations: 1 };
 }
 
-const fakeScore = (baseline: AssignResult, after: AssignResult): Score => ({
+const fakeScore = (baseline: AssignResult, after: AssignResult, net: Network): Score => ({
   totalVehHoursChangePct: ((after.totalVehHours - baseline.totalVehHours) / baseline.totalVehHours) * 100,
   topOdChanges: [],
   worstOd: null,
   newHotspots: after.linkFlows.cd !== baseline.linkFlows.cd ? ["cd"] : [],
-  lostOds: [],
+  // Closing cd cuts C off from D in this fake.
+  lostOds: net.links.some((l) => l.id === "cd") ? [] : [{ from: "C", to: "D", vph: 100 }],
 });
 
 function boxDeps(overrides: Partial<BoxDeps> = {}): BoxDeps {
@@ -273,7 +275,8 @@ describe("POST /api/boxes/:id/suggest", () => {
     const res = await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(Object.keys(body).sort()).toEqual(["changes", "diagnosis", "dropped", "notTested"]);
+    expect(Object.keys(body).sort()).toEqual(["changes", "diagnosis", "dropped", "notTested", "suggestionId"]);
+    expect(body.suggestionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.diagnosis).toMatch(/Right turners/);
     expect(body.changes).toEqual([
       { id: "c1", title: "Extra lane on Commonwealth", why: "More room to queue", change: { type: "add_lane", link: "ab", count: 1 } },
@@ -318,6 +321,25 @@ describe("POST /api/boxes/:id/suggest", () => {
     const bad = await app.inject({ method: "POST", url: "/api/boxes/..%2Fx/suggest", payload: {} });
     expect(bad.statusCode).toBe(404);
   });
+  it("drops a lane closure with lanes: null instead of closing the whole road", async () => {
+    const { app } = setup({
+      validateChange,
+      suggester: {
+        // Through the real parser, as Gemini's JSON would arrive.
+        suggest: vi.fn(async () =>
+          parseSuggestion(
+            JSON.stringify({ diagnosis: "d", changes: [{ title: "Close a lane", why: "w", change: { type: "close_road", link: "ab", lanes: null } }] }),
+          )!,
+        ),
+        refine: vi.fn(),
+      },
+    });
+    const { boxId } = await createBox(app);
+    const body = (await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} })).json();
+    expect(body.changes).toEqual([]);
+    expect(body.dropped).toEqual([{ title: "Close a lane", reason: expect.stringContaining("lanes must be 1") }]);
+  });
+
   it("with the FAKE_CLOUD suggester, gives 2 valid changes on the box's roads, 1 dropped and 1 not tested", async () => {
     const { app } = setup({ suggester: createFakeSuggester() });
     const { boxId } = await createBox(app);
@@ -392,6 +414,37 @@ describe("POST /api/boxes/:id/test-all", () => {
     expect(res.statusCode).toBe(409);
   });
 
+  it("tests the suggestion set it is given, even after a newer one", async () => {
+    const { app, boxes } = setup();
+    vi.mocked(boxes.suggester.suggest)
+      .mockResolvedValueOnce({ diagnosis: "first", changes: [{ title: "First", why: "w", change: { type: "add_lane", link: "ab", count: 1 } }], notTested: [], dropped: [] })
+      .mockResolvedValueOnce({ diagnosis: "second", changes: [{ title: "Second", why: "w", change: { type: "add_lane", link: "bd", count: 1 } }], notTested: [], dropped: [] });
+    const { boxId } = await createBox(app);
+    const [first, second] = await Promise.all([
+      app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} }).then((r) => r.json()),
+      app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} }).then((r) => r.json()),
+    ]);
+    expect(first.suggestionId).not.toBe(second.suggestionId);
+    const testAll = async (suggestionId: string) =>
+      (await app.inject({ method: "POST", url: `/api/boxes/${boxId}/test-all`, payload: { suggestionId } })).json();
+    expect((await testAll(first.suggestionId)).results.map((r: { title: string }) => r.title)).toEqual(["First"]);
+    expect((await testAll(second.suggestionId)).results.map((r: { title: string }) => r.title)).toEqual(["Second"]);
+  });
+
+  it("returns 404 for an unknown suggestion set and 400 for a malformed id", async () => {
+    const { app } = setup();
+    const { boxId } = await createBox(app);
+    await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} });
+    const unknown = await app.inject({
+      method: "POST",
+      url: `/api/boxes/${boxId}/test-all`,
+      payload: { suggestionId: "11111111-2222-3333-4444-555555555555" },
+    });
+    expect(unknown.statusCode).toBe(404);
+    const bad = await app.inject({ method: "POST", url: `/api/boxes/${boxId}/test-all`, payload: { suggestionId: "../x" } });
+    expect(bad.statusCode).toBe(400);
+  });
+
   it("tests every suggested change and returns them ranked", async () => {
     const { app, boxes } = setup();
     const { boxId } = await createBox(app);
@@ -433,6 +486,10 @@ describe("POST /api/boxes/:id/test-all", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(refine).toHaveBeenCalledTimes(2);
+    // Round 2 sees that the closure cut off a trip pair.
+    const round2 = (refine.mock.calls[1] as unknown[])[1] as { id: string; lostTrips: number }[];
+    expect(round2.find((r) => r.id === "r1-1")?.lostTrips).toBe(1);
+    expect(round2.find((r) => r.id === "c1")?.lostTrips).toBe(0);
     expect(body.rounds).toBe(2);
     // Round 2's close_road duplicates round 1's, so it is not tested twice.
     expect(body.results.map((r: { title: string }) => r.title).sort()).toEqual(

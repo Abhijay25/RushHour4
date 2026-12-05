@@ -63,7 +63,8 @@ const M_PER_DEG_LAT = 110_574;
 const M_PER_DEG_LNG_AT_EQUATOR = 111_320;
 
 const boxPath = (id: string) => `boxes/${id}.json`;
-const suggestionPath = (id: string) => `boxes/${id}/suggestion.json`;
+const suggestionPath = (id: string, setId: string) => `boxes/${id}/suggestions/${setId}.json`;
+const latestSuggestionPath = (id: string) => `boxes/${id}/suggestion.json`;
 const testPath = (id: string, key: string) => `boxes/${id}/tests/${key}.json`;
 
 const round = (n: number, places: number) => Math.round(n * 10 ** places) / 10 ** places;
@@ -171,6 +172,12 @@ function changeKey(change: unknown): string {
 
 const failed = { message: "Something went wrong on our side.", retryable: true };
 
+/** Gemini errors can echo resident notes or upload findings, so only the error's kind is logged. */
+const safeError = (err: unknown) => ({
+  errName: err instanceof Error ? err.name : typeof err,
+  status: typeof err === "object" && err !== null && "status" in err ? (err as { status: unknown }).status : undefined,
+});
+
 export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxDeps) {
   const loadBox = (id: string) => (ID.test(id) ? storage.readJson<BoxRecord>(boxPath(id)) : Promise.resolve(null));
 
@@ -256,7 +263,7 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     try {
       raw = await deps.suggester.suggest(summarise(box, residentNotes));
     } catch (err) {
-      req.log.error(err);
+      req.log.error({ boxId: box.id, ...safeError(err) }, "suggest failed");
       return reply.code(502).send(failed);
     }
 
@@ -269,9 +276,12 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     }
     for (const d of dropped) req.log.info({ boxId: box.id, dropped: d }, "dropped suggested change");
 
-    const suggestion = { diagnosis: raw.diagnosis, changes, notTested: raw.notTested, dropped, residentNotes };
-    await storage.writeJson(suggestionPath(box.id), suggestion);
-    return { diagnosis: suggestion.diagnosis, changes, notTested: suggestion.notTested, dropped };
+    // Each answer is its own set, so test-all can name the one on screen even after a newer /suggest.
+    const suggestionId = randomUUID();
+    const suggestion = { suggestionId, diagnosis: raw.diagnosis, changes, notTested: raw.notTested, dropped, residentNotes };
+    await storage.writeJson(suggestionPath(box.id, suggestionId), suggestion);
+    await storage.writeJson(latestSuggestionPath(box.id), suggestion);
+    return { suggestionId, diagnosis: suggestion.diagnosis, changes, notTested: suggestion.notTested, dropped };
   });
 
   app.post<{ Params: { id: string }; Body: { change?: unknown } }>("/api/boxes/:id/test", async (req, reply) => {
@@ -284,11 +294,22 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     return testChange(box, change as Change);
   });
 
-  app.post<{ Params: { id: string }; Body: { refine?: unknown } }>("/api/boxes/:id/test-all", async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { refine?: unknown; suggestionId?: unknown } }>("/api/boxes/:id/test-all", async (req, reply) => {
     const box = await loadBox(req.params.id);
     if (!box) return reply.code(404).send({ message: "Box not found." });
-    const suggestion = await storage.readJson<{ changes: SuggestedChange[]; residentNotes?: string[] }>(suggestionPath(box.id));
-    if (!suggestion) return reply.code(409).send({ message: "Ask for suggestions first." });
+    const setId = req.body?.suggestionId;
+    if (setId !== undefined && !(typeof setId === "string" && ID.test(setId))) {
+      return reply.code(400).send({ message: "suggestionId must be an id from /suggest." });
+    }
+    type SavedSuggestion = { changes: SuggestedChange[]; residentNotes?: string[] };
+    const suggestion = await storage.readJson<SavedSuggestion>(
+      setId === undefined ? latestSuggestionPath(box.id) : suggestionPath(box.id, setId as string),
+    );
+    if (!suggestion) {
+      return setId === undefined
+        ? reply.code(409).send({ message: "Ask for suggestions first." })
+        : reply.code(404).send({ message: "Suggestions not found." });
+    }
 
     type Tested = SuggestedChange & TestResult;
     const tested: Tested[] = [];
@@ -315,10 +336,11 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
               change: t.change,
               totalVehHoursChangePct: t.score.totalVehHoursChangePct,
               newHotspots: t.newHotspots,
+              lostTrips: t.score.lostOds.length,
             })),
           );
         } catch (err) {
-          req.log.error(err);
+          req.log.error({ boxId: box.id, ...safeError(err) }, "refine failed");
           break;
         }
         if (!proposed.length) break;
