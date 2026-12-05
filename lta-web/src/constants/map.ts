@@ -1,8 +1,109 @@
 import type { StyleSpecification } from 'maplibre-gl';
-import type { BasemapStyle, CongestionTier } from '../types/map';
+import type { BasemapStyle, BoundingBox, CommuterReport, CongestionTier } from '../types/map';
 
 export const SINGAPORE_CENTER: [number, number] = [103.8198, 1.3521];
 export const SINGAPORE_DEFAULT_ZOOM = 11.1;
+
+export interface DemoBoxPreset {
+  id: string;
+  label: string;
+  tag: string;
+  area: string;
+  box: BoundingBox;
+}
+
+export const DEMO_BOX_PRESETS: DemoBoxPreset[] = [
+  {
+    id: 'katong-signals',
+    label: 'Signal Timing / Metering',
+    tag: 'Signals',
+    area: 'Katong / East Coast Rd',
+    box: {
+      minLng: 103.90383360375466,
+      minLat: 1.305095808218482,
+      maxLng: 103.9076165574997,
+      maxLat: 1.3081634061830414,
+    },
+  },
+  {
+    id: 'bugis-lane-add',
+    label: 'Lane Increase (+1 Lane)',
+    tag: '+1 Lane',
+    area: 'Bugis / Bencoolen Link',
+    box: {
+      minLng: 103.8512,
+      minLat: 1.2986,
+      maxLng: 103.8562,
+      maxLat: 1.3028,
+    },
+  },
+  {
+    id: 'mce-slip-widen',
+    label: 'Expressway Slip (+1 Lane)',
+    tag: 'One-way',
+    area: 'Marina Coastal / Kallang',
+    box: {
+      minLng: 103.8708,
+      minLat: 1.2905,
+      maxLng: 103.8752,
+      maxLat: 1.2945,
+    },
+  },
+  {
+    id: 'toh-tuck-turn-pocket',
+    label: 'Dedicated Turn Pocket',
+    tag: 'Turn Pocket',
+    area: 'Bukit Timah / Toh Tuck',
+    box: {
+      minLng: 103.753,
+      minLat: 1.324,
+      maxLng: 103.758,
+      maxLat: 1.328,
+    },
+  },
+];
+
+export const DEMO_DEFAULT_BOX: BoundingBox = DEMO_BOX_PRESETS[0].box;
+
+// Example commuter reports near each demo box (visual ground-truth context for demo)
+export const DEMO_COMMUTER_REPORTS: CommuterReport[] = [
+  {
+    uploadId: 'demo-katong-01',
+    label: 'Unauthorized Drop-off / Queue',
+    lat: 1.3068,
+    lng: 103.9056,
+    summary:
+      'Private-hire cars stopping along Chapel Close near East Coast Rd junction blocking kerbside flow during peak hours.',
+    createdAt: '2026-12-05T14:12:00+08:00',
+  },
+  {
+    uploadId: 'demo-bugis-01',
+    label: 'Illegal Parking / Bottleneck',
+    lat: 1.3009,
+    lng: 103.8539,
+    summary:
+      'Delivery vans double-parked along Bencoolen Link squeezing 2 lanes down to 1 and backing up into Bugis.',
+    createdAt: '2026-12-05T14:25:00+08:00',
+  },
+  {
+    uploadId: 'demo-mce-01',
+    label: 'Slip Road Merge Spillback',
+    lat: 1.2918,
+    lng: 103.8744,
+    summary:
+      'Heavy expressway merge queue backing up along the Marina Coastal Expressway slip road.',
+    createdAt: '2026-12-05T14:30:00+08:00',
+  },
+  {
+    uploadId: 'demo-tohtuck-01',
+    label: 'Turn Queue Blocking Straight Lane',
+    lat: 1.3261,
+    lng: 103.7554,
+    summary:
+      'Right-turning vehicles at Toh Tuck Ave overflowing out of the turning lane and stalling through traffic.',
+    createdAt: '2026-12-05T14:18:00+08:00',
+  },
+];
 
 export const SINGAPORE_MAX_BOUNDS: [[number, number], [number, number]] = [
   [103.45, 1.08],

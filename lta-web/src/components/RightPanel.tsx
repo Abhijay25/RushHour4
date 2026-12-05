@@ -1,25 +1,43 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Bookmark,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  Info,
+  LayoutGrid,
   Loader2,
   RefreshCw,
   Sparkles,
   SquareDashedMousePointer,
   Trash2,
 } from 'lucide-react';
-import type { BboxAnalysisResponse, BoundingBox, TrafficSnapshot } from '../types/map';
+import { DEMO_BOX_PRESETS } from '../constants/map';
+import type {
+  BboxAnalysisResponse,
+  BoundingBox,
+  TeammateBoxSimulation,
+  TrafficSnapshot,
+} from '../types/map';
 
 interface RightPanelProps {
   isSelectingBox: boolean;
   selectedBox: BoundingBox | null;
   reportsInBoxCount: number;
+  showBlueprint: boolean;
+  onToggleBlueprint: () => void;
   onToggleSelectBox: () => void;
+  onSelectDemoBox: (box: BoundingBox) => void;
   onClearBox: () => void;
   onAnalyzeBox: () => void;
   analyzing: boolean;
   analysisResult: BboxAnalysisResponse | null;
+  simResult: TeammateBoxSimulation | null;
+  simNotice: string | null;
   analysisError: string | null;
   snapshots: TrafficSnapshot[];
   activeSnapshot: TrafficSnapshot | null;
@@ -27,6 +45,16 @@ interface RightPanelProps {
   onRefreshLive: () => void;
   loadingHeatmap: boolean;
   refreshingLive: boolean;
+}
+
+const FOCUS_RING =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950';
+
+function boxDimensionsKm(box: BoundingBox): { widthKm: number; heightKm: number } {
+  const midLatRad = (((box.minLat + box.maxLat) / 2) * Math.PI) / 180;
+  const heightKm = Math.abs(box.maxLat - box.minLat) * 111.32;
+  const widthKm = Math.abs(box.maxLng - box.minLng) * 111.32 * Math.cos(midLatRad);
+  return { widthKm, heightKm };
 }
 
 function formatSgtTime(iso: string): string {
@@ -53,7 +81,7 @@ function renderSimpleMarkdown(md: string) {
       return (
         <h3
           key={idx}
-          className="mt-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-sky-300 first:mt-0"
+          className="mt-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-200 first:mt-0"
         >
           {trimmed.slice(4)}
         </h3>
@@ -70,7 +98,6 @@ function renderSimpleMarkdown(md: string) {
     const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
     const content = isBullet ? trimmed.slice(2) : trimmed;
 
-    // Render **bold** and `code` spans cleanly
     const parts = content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, pIdx) => {
       if (part.startsWith('**') && part.endsWith('**')) {
         return (
@@ -83,7 +110,7 @@ function renderSimpleMarkdown(md: string) {
         return (
           <code
             key={pIdx}
-            className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-sky-200"
+            className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-sky-200"
           >
             {part.slice(1, -1)}
           </code>
@@ -94,15 +121,15 @@ function renderSimpleMarkdown(md: string) {
 
     if (isBullet) {
       return (
-        <div key={idx} className="flex gap-1.5 text-[11.5px] leading-relaxed text-slate-300">
-          <span className="text-sky-400">•</span>
+        <div key={idx} className="flex gap-2 text-xs leading-relaxed text-slate-300">
+          <span className="text-slate-400">•</span>
           <span>{parts}</span>
         </div>
       );
     }
 
     return (
-      <p key={idx} className="text-[11.5px] leading-relaxed text-slate-300">
+      <p key={idx} className="text-xs leading-relaxed text-slate-300">
         {parts}
       </p>
     );
@@ -113,11 +140,16 @@ export function RightPanel({
   isSelectingBox,
   selectedBox,
   reportsInBoxCount,
+  showBlueprint,
+  onToggleBlueprint,
   onToggleSelectBox,
+  onSelectDemoBox,
   onClearBox,
   onAnalyzeBox,
   analyzing,
   analysisResult,
+  simResult,
+  simNotice,
   analysisError,
   snapshots,
   activeSnapshot,
@@ -126,6 +158,28 @@ export function RightPanel({
   loadingHeatmap,
   refreshingLive,
 }: RightPanelProps) {
+  const [resultTab, setResultTab] = useState<'advisory' | 'sim'>('advisory');
+  const [demoMenuOpen, setDemoMenuOpen] = useState(false);
+  const demoMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!demoMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (demoMenuRef.current && !demoMenuRef.current.contains(e.target as Node)) {
+        setDemoMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDemoMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [demoMenuOpen]);
+
   const ordered = [...snapshots].reverse();
   const activeIdx = activeSnapshot
     ? Math.max(
@@ -135,12 +189,13 @@ export function RightPanel({
     : 0;
 
   const rec = analysisResult?.math_report.recommended_candidate ?? null;
+  const simCount = simResult?.results.length ?? 0;
 
   return (
-    <aside className="z-10 flex h-full w-92 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/95 backdrop-blur">
+    <aside className="z-10 flex h-full w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-950/95 backdrop-blur lg:w-96">
       {/* Section 1: Area Box Selector */}
-      <div className="border-b border-slate-800/80 p-4">
-        <div className="mb-2 flex items-center justify-between">
+      <div className="border-b border-slate-800 p-4">
+        <div className="mb-2.5 flex items-center justify-between">
           <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
             Area Selector
           </h2>
@@ -148,7 +203,7 @@ export function RightPanel({
             <button
               type="button"
               onClick={onClearBox}
-              className="flex items-center gap-1 text-[11px] text-slate-400 transition hover:text-rose-400"
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-slate-400 transition hover:bg-slate-900 hover:text-rose-400 ${FOCUS_RING}`}
             >
               <Trash2 className="h-3 w-3" />
               Clear
@@ -156,77 +211,135 @@ export function RightPanel({
           )}
         </div>
 
-        <p className="mb-3 text-xs text-slate-400">
-          Highlight a road corridor or junction on the map to run spillover-safe traffic math and
-          generate Gemini LTA recommendations.
-        </p>
+        {/* Collapse helper copy once a box is active to save vertical space */}
+        {!selectedBox && (
+          <p className="mb-3 text-xs leading-relaxed text-slate-400">
+            Select a road corridor or junction on the map to run spillover-safe traffic math and
+            generate LTA recommendations.
+          </p>
+        )}
 
-        <button
-          type="button"
-          onClick={onToggleSelectBox}
-          className={`flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition ${
-            isSelectingBox
-              ? 'border-sky-400 bg-sky-500/20 text-sky-200'
-              : 'border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-500/60 hover:text-white'
-          }`}
-        >
-          <SquareDashedMousePointer className="h-4 w-4" />
-          {isSelectingBox
-            ? 'Cancel Box Selection'
-            : selectedBox
-              ? 'Redraw Selection Box'
-              : 'Draw Selection Box'}
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            aria-pressed={isSelectingBox}
+            onClick={onToggleSelectBox}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${FOCUS_RING} ${
+              isSelectingBox
+                ? 'border-sky-400 bg-sky-500/15 text-sky-200'
+                : 'border-slate-800 bg-slate-900 text-slate-200 hover:border-slate-700 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <SquareDashedMousePointer className="h-3.5 w-3.5" />
+            {isSelectingBox ? 'Cancel' : selectedBox ? 'Redraw Box' : 'Draw Box'}
+          </button>
 
-        {selectedBox && (
-          <div className="mt-2.5 space-y-1.5">
-            <div className="flex items-center justify-between rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 font-mono text-[10px] text-slate-300">
-              <span>
-                SW {selectedBox.minLat.toFixed(4)}, {selectedBox.minLng.toFixed(4)}
-              </span>
-              <span>
-                NE {selectedBox.maxLat.toFixed(4)}, {selectedBox.maxLng.toFixed(4)}
-              </span>
-            </div>
-            {reportsInBoxCount > 0 && (
-              <div className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-300">
-                {reportsInBoxCount} commuter report{reportsInBoxCount === 1 ? '' : 's'} inside box
+          <div ref={demoMenuRef} className="relative">
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={demoMenuOpen}
+              onClick={() => setDemoMenuOpen((prev) => !prev)}
+              title="Pick a populated Singapore demo scenario"
+              className={`flex items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white ${FOCUS_RING}`}
+            >
+              <Bookmark className="h-3.5 w-3.5 text-slate-400" />
+              <span>Demo Box</span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition ${demoMenuOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {demoMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Demo scenarios"
+                className="absolute right-0 z-40 mt-1.5 w-64 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950/98 p-1 shadow-2xl shadow-black/70 backdrop-blur"
+              >
+                {DEMO_BOX_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDemoMenuOpen(false);
+                      onSelectDemoBox(preset.box);
+                    }}
+                    className={`flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition hover:bg-slate-800/90 ${FOCUS_RING}`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-medium text-slate-100">
+                        {preset.label}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">{preset.area}</div>
+                    </div>
+                    <span className="mt-0.5 shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-medium text-sky-300">
+                      {preset.tag}
+                    </span>
+                  </button>
+                ))}
               </div>
             )}
           </div>
-        )}
+        </div>
+
+        {selectedBox && (() => {
+          const { widthKm, heightKm } = boxDimensionsKm(selectedBox);
+          const exceedsSimLimit = widthKm > 2.0 || heightKm > 2.0;
+          return (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-[11px]">
+              <span className="font-mono tabular-nums text-slate-200">
+                {widthKm.toFixed(2)} × {heightKm.toFixed(2)} km
+              </span>
+              <div className="flex items-center gap-2">
+                {reportsInBoxCount > 0 && (
+                  <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 font-medium text-cyan-300">
+                    {reportsInBoxCount} report{reportsInBoxCount === 1 ? '' : 's'}
+                  </span>
+                )}
+                <span className={exceedsSimLimit ? 'text-amber-300' : 'text-emerald-400'}>
+                  {exceedsSimLimit ? '> 2km sim limit' : 'Sim ready'}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
-      {/* Section 2: Gemini Suggestions */}
+      {/* Section 2: Gemini Advisory & Corridor Sim */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-purple-400" />
+            <Sparkles className="h-3.5 w-3.5 text-sky-400" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Gemini Advisory
+              Analysis
             </h2>
           </div>
           {analysisResult && (
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-              {analysisResult.model_used} · {analysisResult.math_report.runtime_ms.toFixed(0)}ms
+            <span
+              title={`${analysisResult.model_used} · ${analysisResult.math_report.runtime_ms.toFixed(0)}ms`}
+              className="max-w-[175px] truncate rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-slate-400"
+            >
+              {analysisResult.model_used}
             </span>
           )}
         </div>
 
+        {/* Single primary CTA */}
         <button
           type="button"
           onClick={onAnalyzeBox}
           disabled={!selectedBox || analyzing}
-          className={`mb-4 flex w-full shrink-0 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${
+          className={`mb-4 flex w-full shrink-0 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${FOCUS_RING} ${
             selectedBox && !analyzing
-              ? 'bg-gradient-to-r from-sky-500 to-purple-600 text-white shadow hover:brightness-110'
-              : 'cursor-not-allowed border border-slate-800 bg-slate-900 text-slate-500'
+              ? 'bg-slate-100 text-slate-950 shadow-xs hover:bg-white'
+              : 'cursor-not-allowed border border-slate-800 bg-slate-900 text-slate-400 opacity-60'
           }`}
         >
           {analyzing ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>Running Traffic Math &amp; Gemini…</span>
+              <span>Analyzing Corridor…</span>
             </>
           ) : (
             <>
@@ -237,7 +350,10 @@ export function RightPanel({
         </button>
 
         {analysisError && (
-          <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+          <div
+            role="alert"
+            className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200"
+          >
             <div className="mb-1 flex items-center gap-1.5 font-semibold">
               <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
               Analysis Failed
@@ -246,39 +362,64 @@ export function RightPanel({
           </div>
         )}
 
+        {/* Loading Skeleton (eliminates blank void while analyzing) */}
+        {analyzing && (
+          <div className="space-y-3" aria-busy="true" aria-label="Running traffic analysis">
+            <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-3">
+              <div className="mb-2.5 flex items-center justify-between">
+                <div className="h-3.5 w-32 animate-pulse rounded bg-slate-800" />
+                <div className="h-5 w-24 animate-pulse rounded-full bg-slate-800" />
+              </div>
+              <div className="grid grid-cols-3 gap-2 border-t border-slate-800 pt-2.5">
+                <div className="h-8 animate-pulse rounded bg-slate-800/80" />
+                <div className="h-8 animate-pulse rounded bg-slate-800/80" />
+                <div className="h-8 animate-pulse rounded bg-slate-800/80" />
+              </div>
+            </div>
+            <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3.5">
+              <div className="h-3 w-28 animate-pulse rounded bg-slate-800" />
+              <div className="h-3 w-full animate-pulse rounded bg-slate-800/70" />
+              <div className="h-3 w-11/12 animate-pulse rounded bg-slate-800/70" />
+              <div className="h-3 w-4/5 animate-pulse rounded bg-slate-800/70" />
+            </div>
+          </div>
+        )}
+
+        {/* Empty State */}
         {!analysisResult && !analyzing && !analysisError && (
-          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center">
-            <Sparkles className="mb-2 h-6 w-6 text-slate-600" />
-            <p className="text-xs font-medium text-slate-300">
-              {selectedBox ? 'Area selected — ready to analyze' : 'No area selected yet'}
+          <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-center">
+            <Sparkles className="mb-2 h-5 w-5 text-slate-400" />
+            <p className="text-xs font-medium text-slate-200">
+              {selectedBox ? 'Area ready for analysis' : 'No area selected'}
             </p>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
               {selectedBox
-                ? 'Click Analyze Selected Area to extract the local road graph + 400m downstream buffer, run BPR2/CTM/Monte Carlo verification, and get Gemini recommendations.'
-                : 'Use the box selector above to highlight a congested zone on the map.'}
+                ? 'Run spillover-safe BPR2/CTM/Monte Carlo math + Gemini to generate a lane blueprint.'
+                : 'Draw a box or click Demo Box above to inspect a congested corridor.'}
             </p>
           </div>
         )}
 
-        {analysisResult && (
+        {/* Results */}
+        {analysisResult && !analyzing && (
           <div className="space-y-3">
-            {/* Compact Math Verdict Summary */}
-            <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3">
-              <div className="mb-1 flex items-center justify-between gap-2">
+            {/* Compact Math Verdict Card */}
+            <div className="rounded-lg border border-slate-800 bg-slate-900/90 p-3">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="truncate text-xs font-semibold text-slate-100">
                   {analysisResult.math_report.focal_road_name}
                 </span>
                 <span
-                  className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                     analysisResult.math_report.escalated
                       ? 'bg-amber-500/15 text-amber-300'
                       : 'bg-emerald-500/15 text-emerald-300'
                   }`}
                 >
                   {analysisResult.math_report.escalated ? (
-                    <AlertTriangle className="h-2.5 w-2.5" />
+                    <AlertTriangle className="h-3 w-3" />
                   ) : (
-                    <CheckCircle2 className="h-2.5 w-2.5" />
+                    <CheckCircle2 className="h-3 w-3" />
                   )}
                   {formatActionLabel(analysisResult.math_report.recommended_action)}
                 </span>
@@ -287,38 +428,126 @@ export function RightPanel({
               {rec && (
                 <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-800 pt-2 text-center">
                   <div>
-                    <div className="text-[10px] text-slate-500">Speed Gain</div>
-                    <div className="font-mono text-xs font-semibold text-emerald-400">
+                    <div className="text-[11px] text-slate-400">Speed Gain</div>
+                    <div className="font-mono text-xs font-semibold tabular-nums text-emerald-400">
                       {rec.focal_speed_gain_pct >= 0 ? '+' : ''}
                       {rec.focal_speed_gain_pct.toFixed(1)}%
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">Spillover Safe</div>
-                    <div className="font-mono text-xs font-semibold text-sky-300">
+                    <div className="text-[11px] text-slate-400">Safe Prob</div>
+                    <div className="font-mono text-xs font-semibold tabular-nums text-sky-300">
                       {(rec.spillover_safe_prob * 100).toFixed(0)}%
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">p95 DS V/C</div>
-                    <div className="font-mono text-xs font-semibold text-slate-200">
+                    <div className="text-[11px] text-slate-400">p95 DS V/C</div>
+                    <div className="font-mono text-xs font-semibold tabular-nums text-slate-200">
                       {rec.p95_max_downstream_vc.toFixed(2)}
                     </div>
                   </div>
                 </div>
               )}
+
+              {/* Reversible Blueprint Toggle */}
+              {analysisResult.layout_blueprint && (
+                <button
+                  type="button"
+                  onClick={onToggleBlueprint}
+                  className={`mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-950/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white ${FOCUS_RING}`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{showBlueprint ? 'Hide Lane Blueprint' : 'Show Lane Blueprint'}</span>
+                </button>
+              )}
             </div>
 
-            {/* Gemini Structured Markdown Text Output */}
-            <div className="rounded-lg border border-slate-800/90 bg-slate-900/50 p-3.5">
-              {renderSimpleMarkdown(analysisResult.advisory_markdown)}
+            {/* shadcn Segmented Tabs: Advisory | Corridor Sim */}
+            <div
+              role="tablist"
+              aria-label="Analysis views"
+              className="grid grid-cols-2 rounded-lg border border-slate-800 bg-slate-900/90 p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resultTab === 'advisory'}
+                onClick={() => setResultTab('advisory')}
+                className={`rounded-md py-1.5 text-[11px] font-medium transition ${FOCUS_RING} ${
+                  resultTab === 'advisory'
+                    ? 'bg-slate-800 text-slate-100 shadow-xs'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Gemini Advisory
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resultTab === 'sim'}
+                onClick={() => setResultTab('sim')}
+                className={`rounded-md py-1.5 text-[11px] font-medium transition ${FOCUS_RING} ${
+                  resultTab === 'sim'
+                    ? 'bg-slate-800 text-slate-100 shadow-xs'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Corridor Sim{simCount > 0 ? ` (${simCount})` : ''}
+              </button>
             </div>
+
+            {resultTab === 'advisory' ? (
+              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3.5">
+                {renderSimpleMarkdown(analysisResult.advisory_markdown)}
+              </div>
+            ) : simResult && simResult.results.length > 0 ? (
+              <div className="space-y-2">
+                {simResult.results.slice(0, 5).map((item, idx) => {
+                  const pct = item.score?.totalVehHoursChangePct ?? 0;
+                  const hotspots = item.score?.newHotspots?.length ?? 0;
+                  return (
+                    <div
+                      key={item.id ?? idx}
+                      className="rounded-lg border border-slate-800 bg-slate-900/80 p-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-100">
+                          {idx + 1}. {item.title}
+                        </span>
+                        <span
+                          className={`shrink-0 font-mono text-[11px] font-semibold tabular-nums ${
+                            pct <= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {pct > 0 ? '+' : ''}
+                          {pct.toFixed(1)}% veh-hr
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-slate-400">{item.why}</p>
+                      {hotspots > 0 && (
+                        <div className="mt-1.5 text-[11px] font-medium text-amber-300">
+                          {hotspots} new downstream hotspot{hotspots === 1 ? '' : 's'}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-[11px] text-slate-400">
+                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                <span>
+                  {simNotice ||
+                    'No corridor-level simulation results for this box. Draw a box ≤ 2 km × 2 km to test Frank-Wolfe corridor changes.'}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </div>
 
       {/* Section 3: Timelogged Snapshot Scrubber */}
-      <div className="border-t border-slate-800/80 bg-slate-900/40 p-3.5">
+      <div className="border-t border-slate-800 bg-slate-900/60 p-3.5">
         <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-300">
             <Clock className="h-3.5 w-3.5 text-sky-400" />
@@ -329,14 +558,14 @@ export function RightPanel({
             onClick={onRefreshLive}
             disabled={refreshingLive}
             title="Fetch a fresh live snapshot from LTA DataMall and log it to DuckDB"
-            className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-slate-200 transition hover:border-sky-500/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+            className={`flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-slate-600 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS_RING}`}
           >
-            <RefreshCw className={`h-2.5 w-2.5 ${refreshingLive ? 'animate-spin text-sky-400' : ''}`} />
+            <RefreshCw className={`h-3 w-3 ${refreshingLive ? 'animate-spin text-sky-400' : ''}`} />
             <span>{refreshingLive ? 'Fetching…' : 'Log Live'}</span>
           </button>
         </div>
 
-        <div className="mb-2 flex items-center justify-between text-[11px]">
+        <div className="mb-2 flex items-center justify-between text-[11px] tabular-nums">
           {activeSnapshot ? (
             <>
               <span className="font-mono text-slate-200">
@@ -354,7 +583,19 @@ export function RightPanel({
         </div>
 
         {ordered.length > 1 && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={activeIdx <= 0}
+              onClick={() => {
+                const prev = ordered[activeIdx - 1];
+                if (prev) onSelectSnapshot(prev.snapshot_id);
+              }}
+              aria-label="Previous snapshot"
+              className={`flex h-6 w-6 items-center justify-center rounded border border-slate-800 bg-slate-900 text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
             <input
               type="range"
               min={0}
@@ -365,9 +606,21 @@ export function RightPanel({
                 if (target) onSelectSnapshot(target.snapshot_id);
               }}
               aria-label="Timelogged traffic snapshot scrubber"
-              className="h-1.5 flex-1 cursor-pointer accent-sky-400"
+              className={`h-1.5 flex-1 cursor-pointer accent-sky-400 ${FOCUS_RING}`}
             />
-            <span className="font-mono text-[10px] text-slate-400">
+            <button
+              type="button"
+              disabled={activeIdx >= ordered.length - 1}
+              onClick={() => {
+                const next = ordered[activeIdx + 1];
+                if (next) onSelectSnapshot(next.snapshot_id);
+              }}
+              aria-label="Next snapshot"
+              className={`flex h-6 w-6 items-center justify-center rounded border border-slate-800 bg-slate-900 text-slate-300 transition hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 ${FOCUS_RING}`}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <span className="w-8 text-right font-mono text-[11px] tabular-nums text-slate-400">
               {activeIdx + 1}/{ordered.length}
             </span>
           </div>

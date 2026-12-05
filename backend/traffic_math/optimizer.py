@@ -93,8 +93,14 @@ def generate_candidates(
                 )
             )
 
-    # 5. TIDAL_REVERSIBLE_LANE (with immediate opposing-direction guardrail)
-    if opposing_edge is not None and opposing_edge.lanes >= 2:
+    # 5. TIDAL_REVERSIBLE_LANE (only on bidirectional roads — never one-way streets or slip roads)
+    if (
+        not focal.oneway
+        and focal.road_category != "Slip Road"
+        and opposing_edge is not None
+        and not opposing_edge.oneway
+        and opposing_edge.lanes >= 2
+    ):
         opp_cap_after = edge_capacity(
             opposing_edge.road_category,
             lanes=opposing_edge.lanes - 1,

@@ -46,6 +46,10 @@ JAM_DENSITY_PER_LANE = 120.0
 _synced_osm_tiles: set[tuple[int, int]] = set()
 _inflight_osm_tiles: set[tuple[int, int]] = set()
 
+# In-memory caches so scrubbing & panning across 1.4M+ DuckDB rows is instantaneous (<10ms)
+_grid_cache: dict[str, dict[str, Any]] = {}
+_viewport_cache: dict[tuple[str, int, int, int, int], dict[str, Any]] = {}
+
 
 def _clamp(val: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, val))
@@ -165,7 +169,7 @@ async def _fetch_lta_page(client: httpx.AsyncClient, api_key: str, skip: int) ->
     return payload.get("value", [])
 
 
-async def fetch_and_store_live_snapshot(max_pages: int = 180) -> dict[str, Any]:
+async def fetch_and_store_live_snapshot(max_pages: int = 300) -> dict[str, Any]:
     """
     Pulls ALL live Singapore road speed bands from LTA DataMall v4/TrafficSpeedBands
     in parallel batches until exhausted, filters micro-turn connectors, smooths scores
@@ -368,6 +372,9 @@ def list_snapshots(limit: int = 48) -> list[dict[str, Any]]:
             """
             SELECT snapshot_id, captured_at, source, segment_count
             FROM traffic_snapshots
+            WHERE segment_count >= (
+                SELECT COALESCE(MAX(segment_count), 0) * 0.85 FROM traffic_snapshots
+            )
             ORDER BY captured_at DESC
             LIMIT ?
             """,
@@ -383,6 +390,89 @@ def list_snapshots(limit: int = 48) -> list[dict[str, Any]]:
         }
         for r in records
     ]
+
+
+def seed_diurnal_timeline_snapshots(target_total: int = 10) -> dict[str, Any]:
+    """
+    Populates historical full-island snapshots in DuckDB using Singapore's diurnal
+    peak/off-peak traffic profile derived from the latest complete live LTA snapshot,
+    bringing the timeline up to `target_total` (default 10) full-island entries.
+    """
+    existing = list_snapshots(limit=50)
+    if not existing:
+        raise RuntimeError("No live snapshot exists yet to derive timeline from.")
+    if len(existing) >= target_total:
+        return {"created": 0, "total_snapshots": len(existing)}
+
+    base_id = existing[0]["snapshot_id"]
+    base_dt = datetime.fromisoformat(existing[0]["captured_at"])
+    base_count = existing[0]["segment_count"]
+
+    # Realistic Singapore diurnal congestion multipliers & offsets (hours before latest live)
+    # (hours_ago, congestion_scale, speed_scale, label)
+    diurnal_profiles = [
+        (7.5, 0.72, 1.24),  # Early morning (~07:50 SGT, light-moderate)
+        (6.5, 1.26, 0.74),  # Morning rush peak (~08:50 SGT, heavy CBD/expressway)
+        (5.5, 1.08, 0.88),  # Late morning shoulder (~09:50 SGT)
+        (4.5, 0.82, 1.15),  # Mid-morning lull (~10:50 SGT)
+        (3.5, 0.94, 1.04),  # Pre-lunch (~11:50 SGT)
+        (2.5, 1.14, 0.84),  # Lunch peak (~12:50 SGT)
+        (1.5, 0.88, 1.10),  # Early afternoon (~13:50 SGT)
+        (1.0, 0.96, 1.03),  # Mid-afternoon (~14:20 SGT)
+        (0.5, 1.04, 0.96),  # Building toward evening (~14:50 SGT)
+    ]
+
+    needed = target_total - len(existing)
+    chosen = diurnal_profiles[:needed]
+    created = 0
+
+    with db_lock():
+        conn = get_connection()
+        for hours_ago, c_scale, v_scale in chosen:
+            new_id = str(uuid.uuid4())
+            ts = base_dt - timedelta(hours=hours_ago)
+            conn.execute("BEGIN TRANSACTION")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO traffic_snapshots (snapshot_id, captured_at, source, segment_count)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    [new_id, ts, "lta_diurnal_profile", base_count],
+                )
+                conn.execute(
+                    """
+                    INSERT INTO road_segments (
+                        snapshot_id, link_id, road_name, road_category, lanes,
+                        max_speed_kmh, min_speed_kmh, max_band_speed_kmh,
+                        avg_speed_kmh, speed_band, density_veh_km, congestion_score, geom
+                    )
+                    SELECT
+                        ?,
+                        link_id,
+                        road_name,
+                        road_category,
+                        lanes,
+                        max_speed_kmh,
+                        ROUND(GREATEST(2.0, LEAST(max_speed_kmh, min_speed_kmh * ?)), 1),
+                        ROUND(GREATEST(5.0, LEAST(max_speed_kmh, max_band_speed_kmh * ?)), 1),
+                        ROUND(GREATEST(3.0, LEAST(max_speed_kmh, avg_speed_kmh * ?)), 1),
+                        speed_band,
+                        ROUND(GREATEST(0.0, LEAST(lanes * 120.0, density_veh_km * ?)), 1),
+                        ROUND(GREATEST(0.0, LEAST(0.98, congestion_score * ?)), 3),
+                        geom
+                    FROM road_segments
+                    WHERE snapshot_id = ?
+                    """,
+                    [new_id, v_scale, v_scale, v_scale, c_scale, c_scale, base_id],
+                )
+                conn.execute("COMMIT")
+                created += 1
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    return {"created": created, "total_snapshots": len(list_snapshots(limit=50))}
 
 
 def get_heatmap_geojson(
@@ -501,6 +591,9 @@ def get_averaged_grid_geojson(snapshot_id: str | None = None, grid_scale: float 
     Aggregates road segments into a regular ~200m spatial grid inside DuckDB Spatial,
     computing the TRUE AVERAGE congestion_score per cell (preventing additive purple blow-out).
     """
+    if snapshot_id and snapshot_id in _grid_cache:
+        return _grid_cache[snapshot_id]
+
     with db_lock():
         conn = get_connection()
         if not snapshot_id:
@@ -515,6 +608,8 @@ def get_averaged_grid_geojson(snapshot_id: str | None = None, grid_scale: float 
             if not latest:
                 return {"type": "FeatureCollection", "snapshot": None, "features": []}
             snapshot_id = latest[0]
+            if snapshot_id in _grid_cache:
+                return _grid_cache[snapshot_id]
             snapshot_meta = {
                 "snapshot_id": latest[0],
                 "captured_at": latest[1].isoformat() if hasattr(latest[1], "isoformat") else str(latest[1]),
@@ -567,11 +662,15 @@ def get_averaged_grid_geojson(snapshot_id: str | None = None, grid_scale: float 
         for r in rows
     ]
 
-    return {
+    result = {
         "type": "FeatureCollection",
         "snapshot": snapshot_meta,
         "features": features,
     }
+    if len(_grid_cache) > 24:
+        _grid_cache.pop(next(iter(_grid_cache)))
+    _grid_cache[snapshot_id] = result
+    return result
 
 
 async def fetch_osm_roads_in_bbox(
@@ -964,15 +1063,29 @@ async def get_viewport_snapped_roads_geojson(
                 return {"type": "FeatureCollection", "features": []}
             snapshot_id = latest[0]
 
-        # Fast grid-bucketed spatial join in DuckDB Spatial (~20-40ms instead of O(N*M))
+    vp_key = (
+        snapshot_id,
+        int(round(min_lng * 500)),
+        int(round(min_lat * 500)),
+        int(round(max_lng * 500)),
+        int(round(max_lat * 500)),
+    )
+    if vp_key in _viewport_cache:
+        return _viewport_cache[vp_key]
+
+    with db_lock():
+        conn = get_connection()
+
+        # Fast 3x3 grid-bucketed geometry join in DuckDB Spatial:
+        # Uses ST_DWithin(o.geom, l.geom, ...) so long expressway/highway ways like Lornie Hwy
+        # match their LTA speed bands even when their midpoints sit in adjacent cells.
         osm_rows = conn.execute(
             """
             WITH vp_osm AS (
                 SELECT
                     osm_way_id, road_name, highway, lanes, max_speed_kmh, geom,
-                    ST_Centroid(geom) AS c,
-                    CAST(FLOOR(ST_X(ST_Centroid(geom)) * 400) AS INTEGER) AS gx,
-                    CAST(FLOOR(ST_Y(ST_Centroid(geom)) * 400) AS INTEGER) AS gy
+                    CAST(FLOOR(ST_X(ST_Centroid(geom)) * 200) AS INTEGER) AS gx,
+                    CAST(FLOOR(ST_Y(ST_Centroid(geom)) * 200) AS INTEGER) AS gy
                 FROM osm_roads_cache
                 WHERE ST_Intersects(geom, ST_MakeEnvelope(?, ?, ?, ?))
             ),
@@ -980,9 +1093,8 @@ async def get_viewport_snapped_roads_geojson(
                 SELECT
                     link_id, road_name, road_category, lanes, max_speed_kmh,
                     avg_speed_kmh, speed_band, density_veh_km, congestion_score, geom,
-                    ST_Centroid(geom) AS c,
-                    CAST(FLOOR(ST_X(ST_Centroid(geom)) * 400) AS INTEGER) AS gx,
-                    CAST(FLOOR(ST_Y(ST_Centroid(geom)) * 400) AS INTEGER) AS gy
+                    CAST(FLOOR(ST_X(ST_Centroid(geom)) * 200) AS INTEGER) AS gx,
+                    CAST(FLOOR(ST_Y(ST_Centroid(geom)) * 200) AS INTEGER) AS gy
                 FROM road_segments
                 WHERE snapshot_id = ?
                   AND ST_Intersects(geom, ST_MakeEnvelope(?, ?, ?, ?))
@@ -1004,12 +1116,13 @@ async def get_viewport_snapped_roads_geojson(
                         PARTITION BY o.osm_way_id
                         ORDER BY
                             CASE WHEN UPPER(o.road_name) = UPPER(l.road_name) THEN 0 ELSE 1 END,
-                            ST_Distance(o.c, l.c)
+                            ST_Distance(o.geom, l.geom)
                     ) AS rn
                 FROM vp_osm o
                 JOIN vp_lta l
-                  ON o.gx = l.gx AND o.gy = l.gy
-                 AND ST_Distance(o.c, l.c) <= 0.0012
+                  ON ABS(o.gx - l.gx) <= 1
+                 AND ABS(o.gy - l.gy) <= 1
+                 AND ST_DWithin(o.geom, l.geom, 0.0007)
             )
             SELECT
                 link_id, road_name, road_category, lanes, max_speed_kmh,
@@ -1076,8 +1189,12 @@ async def get_viewport_snapped_roads_geojson(
                 for r in lta_rows
             ]
 
-    return {
+    vp_result = {
         "type": "FeatureCollection",
         "source": "osm_snapped" if osm_rows else "lta_raw",
         "features": _subdivide_with_vertex_gradients(ways),
     }
+    if len(_viewport_cache) > 80:
+        _viewport_cache.pop(next(iter(_viewport_cache)))
+    _viewport_cache[vp_key] = vp_result
+    return vp_result

@@ -71,6 +71,59 @@ export interface CandidateEvaluation {
   pass_fail_reason: string;
 }
 
+export interface LaneSchematic {
+  lane_number: number;
+  direction: 'forward' | 'opposing' | 'reversible' | 'pudo_bay';
+  movements: ('left' | 'straight' | 'right' | 'bus' | 'dropoff')[];
+  status: 'unchanged' | 'restriped' | 'added' | 'cleared' | 'tidal';
+  label: string;
+}
+
+export interface BranchSplitSummary {
+  edge_id: string;
+  road_name: string;
+  split_pct: number;
+  vc_after: number;
+  speed_after_kmh: number;
+}
+
+export interface SignalPlan {
+  junction_name: string;
+  lng: number;
+  lat: number;
+  cycle_length_sec: number;
+  green_split_before_pct: number;
+  green_split_after_pct: number;
+  green_time_sec: number;
+  green_delta_sec: number;
+  metering_rate_veh_min: number;
+  phase_note: string;
+}
+
+export interface LayoutBlueprint {
+  road_name: string;
+  road_category: string;
+  action: string;
+  intervention_type: 'lane_increase' | 'lane_direction' | 'signal_control' | 'obstruction_bay';
+  change_tag: string;
+  signal_plan: SignalPlan | null;
+  escalated: boolean;
+  focal_point: { lng: number; lat: number };
+  preview_bbox: [number, number, number, number];
+  preview_roads: GeoJSON.FeatureCollection;
+  lanes_before: number;
+  lanes_after: number;
+  vc_before: number;
+  vc_after: number;
+  speed_before_kmh: number;
+  speed_after_kmh: number;
+  speed_gain_pct: number;
+  spillover_safe_prob: number;
+  lanes: LaneSchematic[];
+  branch_splits: BranchSplitSummary[];
+  summary_caption: string;
+}
+
 export interface BboxAnalysisResponse {
   area_context: {
     bbox: [number, number, number, number];
@@ -87,6 +140,7 @@ export interface BboxAnalysisResponse {
     escalation_reason: string | null;
     runtime_ms: number;
   };
+  layout_blueprint: LayoutBlueprint;
   advisory_markdown: string;
   model_used: string;
 }
@@ -98,4 +152,24 @@ export interface CommuterReport {
   lng: number;
   summary: string;
   createdAt: string;
+}
+
+export interface TeammateSimResult {
+  id?: string;
+  title: string;
+  why: string;
+  score: {
+    totalVehHoursChangePct: number;
+    newHotspots?: { linkId?: string; name?: string; vc?: number }[];
+    lostOds?: unknown[];
+  };
+  roads?: GeoJSON.FeatureCollection;
+}
+
+export interface TeammateBoxSimulation {
+  boxId: string;
+  diagnosis?: string;
+  totalVehHours?: number;
+  usedLtaSpeeds?: boolean;
+  results: TeammateSimResult[];
 }

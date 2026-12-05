@@ -318,6 +318,7 @@ def evaluate_focal_redesign(
             "edge_id": focal.edge_id,
             "road_name": focal.road_name,
             "road_category": focal.road_category,
+            "oneway": focal.oneway,
             "lanes": focal.lanes,
             "blocked_lanes": focal.blocked_lanes,
             "v_free_kmh": focal.v_free,

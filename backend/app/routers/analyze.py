@@ -12,6 +12,7 @@ class BboxAnalyzeRequest(BaseModel):
     max_lng: float = Field(..., description="Northeast longitude")
     max_lat: float = Field(..., description="Northeast latitude")
     snapshot_id: str | None = None
+    skip_gemini: bool = False
 
 
 @router.post("/bbox")
@@ -25,6 +26,7 @@ async def analyze_bbox(req: BboxAnalyzeRequest) -> dict:
             max_lng=req.max_lng,
             max_lat=req.max_lat,
             snapshot_id=req.snapshot_id,
+            skip_gemini=req.skip_gemini,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

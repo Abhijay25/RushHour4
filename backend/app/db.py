@@ -52,6 +52,13 @@ def _init_schema(conn: duckdb.DuckDBPyConnection) -> None:
 
     conn.execute(
         """
+        CREATE INDEX IF NOT EXISTS idx_road_segments_snapshot
+        ON road_segments (snapshot_id);
+        """
+    )
+
+    conn.execute(
+        """
         CREATE TABLE IF NOT EXISTS osm_roads_cache (
             osm_way_id BIGINT PRIMARY KEY,
             road_name VARCHAR NOT NULL,

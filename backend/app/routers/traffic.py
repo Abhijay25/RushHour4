@@ -7,6 +7,7 @@ from ..services.traffic import (
     get_heatmap_geojson,
     get_viewport_snapped_roads_geojson,
     list_snapshots,
+    seed_diurnal_timeline_snapshots,
     sync_full_singapore_osm,
 )
 
@@ -25,6 +26,14 @@ async def refresh_live_traffic() -> dict:
         return {"status": "ok", "snapshot": snapshot}
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@router.post("/seed-timeline")
+async def seed_timeline(target_total: int = Query(default=10, ge=2, le=24)) -> dict:
+    try:
+        return {"status": "ok", **seed_diurnal_timeline_snapshots(target_total=target_total)}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @router.get("/heatmap")

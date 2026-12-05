@@ -9,12 +9,37 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  color-scheme: dark;
+}
+
+/* Thin dark scrollbars (Firefox + Chromium/WebKit) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #334155;
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #475569;
 }
 
 .maplibregl-ctrl-group {
-  background: rgba(15, 23, 42, 0.9) !important;
-  border: 1px solid rgba(148, 163, 184, 0.25) !important;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35) !important;
+  background: rgba(15, 23, 42, 0.92) !important;
+  border: 1px solid rgba(51, 65, 85, 0.85) !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4) !important;
 }
 
 .maplibregl-ctrl-group button {
@@ -22,7 +47,7 @@ body,
 }
 
 .maplibregl-ctrl-attrib {
-  background: rgba(15, 23, 42, 0.78) !important;
+  background: rgba(2, 6, 23, 0.82) !important;
   color: #cbd5e1 !important;
   font-size: 11px !important;
 }

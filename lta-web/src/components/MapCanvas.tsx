@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
+import { Loader2 } from 'lucide-react';
 import {
   buildBasemapStyle,
   SINGAPORE_CENTER,
@@ -7,10 +8,12 @@ import {
   SINGAPORE_MAX_BOUNDS,
 } from '../constants/map';
 import { renderCfdAveragedRaster, SG_RASTER_COORDINATES } from '../utils/cfdHeatmap';
+import { LayoutBlueprintOverlay, type ScreenBoxRect } from './LayoutBlueprintOverlay';
 import type {
   BasemapStyle,
   BoundingBox,
   CommuterReport,
+  LayoutBlueprint,
   TrafficGridResponse,
 } from '../types/map';
 
@@ -19,9 +22,17 @@ interface MapCanvasProps {
   gridData: TrafficGridResponse | null;
   reports: CommuterReport[];
   activeSnapshotId: string | null;
+  loadingHeatmap: boolean;
   isSelectingBox: boolean;
   selectedBox: BoundingBox | null;
+  focusBoxSignal: number;
+  focalPoint: { lng: number; lat: number; label: string; escalated: boolean } | null;
+  layoutBlueprint: LayoutBlueprint | null;
+  onCancelSelectBox: () => void;
+  onOpenBlueprint: () => void;
+  onCloseBlueprint: () => void;
   onBoxSelected: (box: BoundingBox) => void;
+  onZoomModeChange: (isRoadZoom: boolean) => void;
 }
 
 const CFD_RASTER_SOURCE_ID = 'traffic-cfd-raster-source';
@@ -38,6 +49,10 @@ const BBOX_SOURCE_ID = 'selection-bbox-source';
 const BBOX_FILL_LAYER_ID = 'selection-bbox-fill';
 const BBOX_LINE_LAYER_ID = 'selection-bbox-line';
 
+const SUGGESTION_PIN_SOURCE_ID = 'suggestion-focal-pin-source';
+const SUGGESTION_PIN_HALO_ID = 'suggestion-focal-pin-halo';
+const SUGGESTION_PIN_DOT_ID = 'suggestion-focal-pin-dot';
+
 const ROAD_ZOOM_THRESHOLD = 13.2;
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -47,7 +62,7 @@ const CONGESTION_COLOR_EXPR: maplibregl.ExpressionSpecification = [
   ['linear'],
   ['get', 'congestion_score'],
   0.0,
-  '#FFFFFF',
+  '#E2E8F0',
   0.2,
   '#2ECC71',
   0.42,
@@ -59,6 +74,15 @@ const CONGESTION_COLOR_EXPR: maplibregl.ExpressionSpecification = [
   0.94,
   '#8E44AD',
 ];
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function bboxToGeoJSON(box: BoundingBox | null): GeoJSON.FeatureCollection {
   if (!box) return EMPTY_FC;
@@ -90,7 +114,6 @@ function ensureTrafficLayers(
   rasterUrl: string,
   roadsGeoJson: GeoJSON.FeatureCollection
 ) {
-  // 1. Zoomed-out CFD-style truly-averaged 2D raster heatmap (on top of basemap, translucent)
   if (!map.getSource(CFD_RASTER_SOURCE_ID)) {
     map.addSource(CFD_RASTER_SOURCE_ID, {
       type: 'image',
@@ -121,7 +144,6 @@ function ensureTrafficLayers(
     });
   }
 
-  // 2. Zoomed-in OSM curved roads (on top of basemap, clean translucent highlight)
   if (!map.getSource(ROADS_SOURCE_ID)) {
     map.addSource(ROADS_SOURCE_ID, {
       type: 'geojson',
@@ -201,6 +223,62 @@ function ensureReportsLayers(map: maplibregl.Map, reports: CommuterReport[]) {
   }
 }
 
+function focalPinToGeoJSON(
+  pin: { lng: number; lat: number; label: string; escalated: boolean } | null
+): GeoJSON.FeatureCollection {
+  if (!pin) return EMPTY_FC;
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { label: pin.label, escalated: pin.escalated ? 1 : 0 },
+        geometry: {
+          type: 'Point',
+          coordinates: [pin.lng, pin.lat],
+        },
+      },
+    ],
+  };
+}
+
+function ensureSuggestionPinLayers(
+  map: maplibregl.Map,
+  pin: { lng: number; lat: number; label: string; escalated: boolean } | null
+) {
+  if (!map.getSource(SUGGESTION_PIN_SOURCE_ID)) {
+    map.addSource(SUGGESTION_PIN_SOURCE_ID, {
+      type: 'geojson',
+      data: focalPinToGeoJSON(pin),
+    });
+  }
+  if (!map.getLayer(SUGGESTION_PIN_HALO_ID)) {
+    map.addLayer({
+      id: SUGGESTION_PIN_HALO_ID,
+      type: 'circle',
+      source: SUGGESTION_PIN_SOURCE_ID,
+      paint: {
+        'circle-radius': 16,
+        'circle-color': ['case', ['==', ['get', 'escalated'], 1], '#f59e0b', '#10b981'],
+        'circle-opacity': 0.3,
+      },
+    });
+  }
+  if (!map.getLayer(SUGGESTION_PIN_DOT_ID)) {
+    map.addLayer({
+      id: SUGGESTION_PIN_DOT_ID,
+      type: 'circle',
+      source: SUGGESTION_PIN_SOURCE_ID,
+      paint: {
+        'circle-radius': 7,
+        'circle-color': ['case', ['==', ['get', 'escalated'], 1], '#f59e0b', '#10b981'],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.5,
+      },
+    });
+  }
+}
+
 function ensureSelectionLayers(map: maplibregl.Map, box: BoundingBox | null) {
   if (!map.getSource(BBOX_SOURCE_ID)) {
     map.addSource(BBOX_SOURCE_ID, {
@@ -247,30 +325,60 @@ export function MapCanvas({
   gridData,
   reports,
   activeSnapshotId,
+  loadingHeatmap,
   isSelectingBox,
   selectedBox,
+  focusBoxSignal,
+  focalPoint,
+  layoutBlueprint,
+  onCancelSelectBox,
+  onOpenBlueprint,
+  onCloseBlueprint,
   onBoxSelected,
+  onZoomModeChange,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const currentStyleRef = useRef<BasemapStyle>(basemapStyle);
 
-  const rasterUrl = useMemo(() => renderCfdAveragedRaster(gridData), [gridData]);
+  const rasterCacheRef = useRef<Map<string, string>>(new Map());
+  const rasterUrl = useMemo(() => {
+    const snapId = gridData?.snapshot?.snapshot_id;
+    if (snapId) {
+      const cached = rasterCacheRef.current.get(snapId);
+      if (cached) return cached;
+    }
+    const rendered = renderCfdAveragedRaster(gridData);
+    if (snapId && gridData && gridData.features.length > 0) {
+      rasterCacheRef.current.set(snapId, rendered);
+    }
+    return rendered;
+  }, [gridData]);
   const rasterUrlRef = useRef<string>(rasterUrl);
   rasterUrlRef.current = rasterUrl;
 
   const roadsGeoJsonRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const reportsRef = useRef<CommuterReport[]>(reports);
   reportsRef.current = reports;
+
   const snapshotIdRef = useRef<string | null>(activeSnapshotId);
   snapshotIdRef.current = activeSnapshotId;
 
   const selectedBoxRef = useRef<BoundingBox | null>(selectedBox);
   selectedBoxRef.current = selectedBox;
 
+  const focalPointRef = useRef(focalPoint);
+  focalPointRef.current = focalPoint;
+
+  const onOpenBlueprintRef = useRef(onOpenBlueprint);
+  onOpenBlueprintRef.current = onOpenBlueprint;
+
   const isSelectingRef = useRef<boolean>(isSelectingBox);
   isSelectingRef.current = isSelectingBox;
+
+  const onZoomModeRef = useRef(onZoomModeChange);
+  onZoomModeRef.current = onZoomModeChange;
 
   const fetchAbortRef = useRef<AbortController | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
@@ -280,10 +388,37 @@ export function MapCanvas({
     top: number;
     width: number;
     height: number;
+    widthKm: number;
+    heightKm: number;
   } | null>(null);
+  const dragRectRef = useRef(dragRect);
+  dragRectRef.current = dragRect;
+
+  const [boxScreenRect, setBoxScreenRect] = useState<ScreenBoxRect | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  const fetchViewportRoads = (map: maplibregl.Map) => {
+  const syncBoxScreenRect = useCallback(
+    (map: maplibregl.Map | null, box: BoundingBox | null) => {
+      if (!map || !box || !containerRef.current) {
+        setBoxScreenRect(null);
+        return;
+      }
+      const nw = map.project([box.minLng, box.maxLat]);
+      const se = map.project([box.maxLng, box.minLat]);
+      const rect = containerRef.current.getBoundingClientRect();
+      setBoxScreenRect({
+        left: Math.min(nw.x, se.x),
+        top: Math.min(nw.y, se.y),
+        width: Math.abs(se.x - nw.x),
+        height: Math.abs(se.y - nw.y),
+        containerWidth: rect.width,
+        containerHeight: rect.height,
+      });
+    },
+    []
+  );
+
+  const fetchViewportRoads = useCallback((map: maplibregl.Map) => {
     if (map.getZoom() < ROAD_ZOOM_THRESHOLD) return;
     if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
 
@@ -320,8 +455,8 @@ export function MapCanvas({
           console.error(err);
         }
       }
-    }, 220);
-  };
+    }, 90);
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -351,11 +486,26 @@ export function MapCanvas({
       ensureTrafficLayers(map, rasterUrlRef.current, roadsGeoJsonRef.current);
       ensureReportsLayers(map, reportsRef.current);
       ensureSelectionLayers(map, selectedBoxRef.current);
+      ensureSuggestionPinLayers(map, focalPointRef.current);
       fetchViewportRoads(map);
     });
 
+    map.on('move', () => {
+      syncBoxScreenRect(map, selectedBoxRef.current);
+    });
+
+    map.on('zoom', () => {
+      onZoomModeRef.current(map.getZoom() >= ROAD_ZOOM_THRESHOLD);
+    });
+
+    map.on('resize', () => {
+      syncBoxScreenRect(map, selectedBoxRef.current);
+    });
+
     map.on('moveend', () => {
+      onZoomModeRef.current(map.getZoom() >= ROAD_ZOOM_THRESHOLD);
       fetchViewportRoads(map);
+      syncBoxScreenRect(map, selectedBoxRef.current);
     });
 
     map.on('mousemove', ROADS_LINE_LAYER_ID, (e) => {
@@ -374,18 +524,18 @@ export function MapCanvas({
       popup
         .setLngLat(e.lngLat)
         .setHTML(
-          `<div style="font-family:ui-sans-serif,system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:8px 10px;border-radius:8px;border:1px solid #334155;font-size:11px;min-width:170px;">
-            <div style="font-weight:600;color:#f8fafc;margin-bottom:2px;">${p.road_name}</div>
-            <div style="color:#94a3b8;font-size:10px;margin-bottom:6px;">${p.road_category} · ${p.lanes} lanes</div>
-            <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px;">
+          `<div style="font-family:ui-sans-serif,system-ui,sans-serif;background:rgba(15,23,42,0.95);color:#e2e8f0;padding:8px 10px;border-radius:10px;border:1px solid #334155;font-size:11px;min-width:176px;box-shadow:0 12px 24px rgba(0,0,0,0.45);">
+            <div style="font-weight:600;color:#f8fafc;margin-bottom:2px;">${escapeHtml(p.road_name)}</div>
+            <div style="color:#94a3b8;font-size:11px;margin-bottom:6px;">${escapeHtml(p.road_category)} · ${escapeHtml(p.lanes)} lanes</div>
+            <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px;font-variant-numeric:tabular-nums;">
               <span style="color:#94a3b8;">Avg Speed</span>
-              <span style="font-family:monospace;color:#f8fafc;">${p.avg_speed_kmh} / ${p.max_speed_kmh} km/h</span>
+              <span style="font-family:monospace;color:#f8fafc;">${escapeHtml(p.avg_speed_kmh)} / ${escapeHtml(p.max_speed_kmh)} km/h</span>
             </div>
-            <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px;">
+            <div style="display:flex;justify-content:space-between;gap:12px;margin-bottom:2px;font-variant-numeric:tabular-nums;">
               <span style="color:#94a3b8;">Density</span>
-              <span style="font-family:monospace;color:#f8fafc;">${p.density_veh_km} veh/km</span>
+              <span style="font-family:monospace;color:#f8fafc;">${escapeHtml(p.density_veh_km)} veh/km</span>
             </div>
-            <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:4px;padding-top:4px;border-top:1px solid #1e293b;">
+            <div style="display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:5px;padding-top:5px;border-top:1px solid #1e293b;font-variant-numeric:tabular-nums;">
               <span style="color:#94a3b8;">Status</span>
               <span style="font-weight:600;color:${badge.color};">${badge.text} (${Math.round(score * 100)}%)</span>
             </div>
@@ -414,10 +564,10 @@ export function MapCanvas({
       popup
         .setLngLat(e.lngLat)
         .setHTML(
-          `<div style="font-family:ui-sans-serif,system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:8px 10px;border-radius:8px;border:1px solid #06b6d4;font-size:11px;max-width:220px;">
-            <div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:#22d3ee;margin-bottom:2px;">Commuter Report</div>
-            <div style="font-weight:600;color:#f8fafc;margin-bottom:4px;">${p.label || 'Traffic Incident'}</div>
-            <div style="color:#cbd5e1;line-height:1.4;">${p.summary || ''}</div>
+          `<div style="font-family:ui-sans-serif,system-ui,sans-serif;background:rgba(15,23,42,0.95);color:#e2e8f0;padding:8px 10px;border-radius:10px;border:1px solid rgba(6,182,212,0.6);font-size:11px;max-width:230px;box-shadow:0 12px 24px rgba(0,0,0,0.45);">
+            <div style="font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:#22d3ee;margin-bottom:2px;">Commuter Report</div>
+            <div style="font-weight:600;color:#f8fafc;margin-bottom:4px;">${escapeHtml(p.label || 'Traffic Incident')}</div>
+            <div style="color:#cbd5e1;line-height:1.4;">${escapeHtml(p.summary || '')}</div>
           </div>`
         )
         .addTo(map);
@@ -430,6 +580,22 @@ export function MapCanvas({
       popup.remove();
     });
 
+    map.on('click', SUGGESTION_PIN_DOT_ID, () => {
+      onOpenBlueprintRef.current();
+    });
+
+    map.on('mouseenter', SUGGESTION_PIN_DOT_ID, () => {
+      if (!isSelectingRef.current) {
+        map.getCanvas().style.cursor = 'pointer';
+      }
+    });
+
+    map.on('mouseleave', SUGGESTION_PIN_DOT_ID, () => {
+      if (!isSelectingRef.current) {
+        map.getCanvas().style.cursor = '';
+      }
+    });
+
     mapRef.current = map;
 
     return () => {
@@ -439,9 +605,8 @@ export function MapCanvas({
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [fetchViewportRoads, syncBoxScreenRect]);
 
-  // Switch basemap style
   useEffect(() => {
     const map = mapRef.current;
     if (!map || currentStyleRef.current === basemapStyle) return;
@@ -449,7 +614,6 @@ export function MapCanvas({
     map.setStyle(buildBasemapStyle(basemapStyle));
   }, [basemapStyle]);
 
-  // Update zoomed-out CFD averaged raster image & refresh zoomed-in roads when snapshot changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
@@ -457,9 +621,8 @@ export function MapCanvas({
     const imgSource = map.getSource(CFD_RASTER_SOURCE_ID) as maplibregl.ImageSource | undefined;
     imgSource?.updateImage({ url: rasterUrl, coordinates: SG_RASTER_COORDINATES });
     fetchViewportRoads(map);
-  }, [rasterUrl, activeSnapshotId]);
+  }, [rasterUrl, activeSnapshotId, fetchViewportRoads]);
 
-  // Update commuter report pins GeoJSON
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !map.isStyleLoaded()) return;
@@ -468,63 +631,47 @@ export function MapCanvas({
     source?.setData(reportsToGeoJSON(reports));
   }, [reports]);
 
-  // Update selection box GeoJSON
   useEffect(() => {
     const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    ensureSuggestionPinLayers(map, focalPoint);
+    const source = map.getSource(SUGGESTION_PIN_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    source?.setData(focalPinToGeoJSON(focalPoint));
+  }, [focalPoint]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    syncBoxScreenRect(map, selectedBox);
     if (!map || !map.isStyleLoaded()) return;
     ensureSelectionLayers(map, selectedBox);
     const source = map.getSource(BBOX_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     source?.setData(bboxToGeoJSON(selectedBox));
-  }, [selectedBox]);
+  }, [selectedBox, syncBoxScreenRect]);
 
-  // Disable map drag-pan while drawing a selection box
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    if (isSelectingBox) {
-      map.dragPan.disable();
-      popupRef.current?.remove();
-    } else {
-      map.dragPan.enable();
-      setDragRect(null);
-      dragStartRef.current = null;
-    }
-  }, [isSelectingBox]);
+    if (!map || !selectedBox || focusBoxSignal === 0) return;
+    map.fitBounds(
+      [
+        [selectedBox.minLng, selectedBox.minLat],
+        [selectedBox.maxLng, selectedBox.maxLat],
+      ],
+      { padding: 120, maxZoom: 16.2, duration: 900 }
+    );
+  }, [focusBoxSignal]);
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isSelectingBox || !containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    dragStartRef.current = { x, y };
-    setDragRect({ left: x, top: y, width: 0, height: 0 });
-  };
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!isSelectingBox || !dragStartRef.current || !containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const start = dragStartRef.current;
-    setDragRect({
-      left: Math.min(start.x, x),
-      top: Math.min(start.y, y),
-      width: Math.abs(x - start.x),
-      height: Math.abs(y - start.y),
-    });
-  };
-
-  const handleMouseUp = () => {
-    if (!isSelectingBox || !dragStartRef.current || !dragRect || !mapRef.current) {
+  const finishDrag = useCallback(() => {
+    const currentRect = dragRectRef.current;
+    if (!isSelectingRef.current || !dragStartRef.current || !currentRect || !mapRef.current) {
       dragStartRef.current = null;
       setDragRect(null);
       return;
     }
 
-    if (dragRect.width >= 12 && dragRect.height >= 12) {
+    if (currentRect.width >= 12 && currentRect.height >= 12) {
       const map = mapRef.current;
-      const sw = map.unproject([dragRect.left, dragRect.top + dragRect.height]);
-      const ne = map.unproject([dragRect.left + dragRect.width, dragRect.top]);
+      const sw = map.unproject([currentRect.left, currentRect.top + currentRect.height]);
+      const ne = map.unproject([currentRect.left + currentRect.width, currentRect.top]);
       onBoxSelected({
         minLng: Math.min(sw.lng, ne.lng),
         minLat: Math.min(sw.lat, ne.lat),
@@ -535,33 +682,135 @@ export function MapCanvas({
 
     dragStartRef.current = null;
     setDragRect(null);
+  }, [onBoxSelected]);
+
+  // Global mouseup & Escape listeners during box selection so dragging outside canvas never sticks
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (!isSelectingBox) {
+      map.dragPan.enable();
+      setDragRect(null);
+      dragStartRef.current = null;
+      return;
+    }
+
+    map.dragPan.disable();
+    popupRef.current?.remove();
+
+    const handleWindowMouseUp = () => finishDrag();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        dragStartRef.current = null;
+        setDragRect(null);
+        onCancelSelectBox();
+      }
+    };
+
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mouseup', handleWindowMouseUp);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isSelectingBox, finishDrag, onCancelSelectBox]);
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isSelectingBox || !containerRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    dragStartRef.current = { x, y };
+    setDragRect({ left: x, top: y, width: 0, height: 0, widthKm: 0, heightKm: 0 });
   };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isSelectingBox || !dragStartRef.current || !containerRef.current || !mapRef.current) return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+    const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+    const start = dragStartRef.current;
+
+    const left = Math.min(start.x, x);
+    const top = Math.min(start.y, y);
+    const width = Math.abs(x - start.x);
+    const height = Math.abs(y - start.y);
+
+    const sw = mapRef.current.unproject([left, top + height]);
+    const ne = mapRef.current.unproject([left + width, top]);
+    const midLatRad = (((sw.lat + ne.lat) / 2) * Math.PI) / 180;
+    const heightKm = Math.abs(ne.lat - sw.lat) * 111.32;
+    const widthKm = Math.abs(ne.lng - sw.lng) * 111.32 * Math.cos(midLatRad);
+
+    setDragRect({ left, top, width, height, widthKm, heightKm });
+  };
+
+  const exceedsDragLimit = dragRect ? dragRect.widthKm > 2.0 || dragRect.heightKm > 2.0 : false;
 
   return (
     <div
       className={`relative h-full w-full ${isSelectingBox ? 'cursor-crosshair select-none' : ''}`}
       onMouseDown={handleMouseDown}
       onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
     >
       <div ref={containerRef} className="h-full w-full" />
 
+      {/* Subtle top-right traffic loading pill */}
+      {loadingHeatmap && (
+        <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-center gap-1.5 rounded-full border border-slate-800 bg-slate-950/90 px-3 py-1 text-[11px] font-medium text-slate-300 shadow-lg backdrop-blur">
+          <Loader2 className="h-3 w-3 animate-spin text-sky-400" />
+          <span>Updating traffic…</span>
+        </div>
+      )}
+
+      {/* Live drag box + real-time km x km pill */}
       {dragRect && (
-        <div
-          className="pointer-events-none absolute z-20 border-2 border-dashed border-sky-400 bg-sky-400/15"
-          style={{
-            left: dragRect.left,
-            top: dragRect.top,
-            width: dragRect.width,
-            height: dragRect.height,
-          }}
-        />
+        <>
+          <div
+            className={`pointer-events-none absolute z-20 border-2 border-dashed ${
+              exceedsDragLimit
+                ? 'border-amber-400 bg-amber-400/10'
+                : 'border-sky-400 bg-sky-400/15'
+            }`}
+            style={{
+              left: dragRect.left,
+              top: dragRect.top,
+              width: dragRect.width,
+              height: dragRect.height,
+            }}
+          />
+          {dragRect.width > 16 && dragRect.height > 16 && (
+            <div
+              className={`pointer-events-none absolute z-30 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums shadow-lg backdrop-blur ${
+                exceedsDragLimit
+                  ? 'border-amber-500/50 bg-slate-950/95 text-amber-300'
+                  : 'border-slate-700 bg-slate-950/95 text-slate-100'
+              }`}
+              style={{
+                left: dragRect.left + dragRect.width / 2,
+                top: Math.max(8, dragRect.top - 28),
+                transform: 'translateX(-50%)',
+              }}
+            >
+              {dragRect.widthKm.toFixed(2)} × {dragRect.heightKm.toFixed(2)} km
+            </div>
+          )}
+        </>
       )}
 
       {isSelectingBox && (
-        <div className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-sky-500/40 bg-slate-950/90 px-3.5 py-1.5 text-xs font-medium text-sky-300 shadow-lg backdrop-blur">
-          Click and drag on the map to highlight an area for analysis
+        <div className="pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-slate-700 bg-slate-950/95 px-3.5 py-1.5 text-xs font-medium text-slate-200 shadow-lg backdrop-blur">
+          Click and drag to select an area · Press <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-slate-300">Esc</kbd> to cancel
         </div>
+      )}
+
+      {layoutBlueprint && boxScreenRect && !isSelectingBox && (
+        <LayoutBlueprintOverlay
+          blueprint={layoutBlueprint}
+          boxRect={boxScreenRect}
+          onClose={onCloseBlueprint}
+        />
       )}
     </div>
   );
