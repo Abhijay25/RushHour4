@@ -193,11 +193,13 @@ describe("POST /api/boxes", () => {
     expect(bc.properties).toEqual({ linkId: "bc", name: null, vc: 0.96, speedKmh: 20, lanes: 1 });
   });
 
-  it("lists jammed links (v/c at least 0.9) worst first, with where each goes", async () => {
+  it("lists jammed links (v/c at least 0.9) by vehicle-hours of delay, with where each goes", async () => {
+    // Delay = flow x (time - free-flow time); the fake doubles free-flow time. ab 1900 x 36 s = 19.0 h,
+    // bd 920 x 27 s = 6.9 h, bc 480 x 36 s = 4.8 h, though bc is the fullest (96%).
     const { app, boxes } = setup();
     const body = await createBox(app);
-    expect(body.jams.map((j: { linkId: string }) => j.linkId)).toEqual(["bc", "ab", "bd"]);
-    expect(body.jams[0]).toEqual({
+    expect(body.jams.map((j: { linkId: string }) => j.linkId)).toEqual(["ab", "bd", "bc"]);
+    expect(body.jams.find((j: { linkId: string }) => j.linkId === "bc")).toEqual({
       linkId: "bc",
       name: null,
       vc: 0.96,
@@ -243,7 +245,7 @@ describe("POST /api/boxes", () => {
     net.links.find((l) => l.id === "bc")!.roadType = "residential";
     const { app } = setup({ loadBoxNetwork: vi.fn(async () => net) });
     const body = await createBox(app);
-    expect(body.jams[0]).toMatchObject({ linkId: "bc", name: "Unnamed residential road" });
+    expect(body.jams.find((j: { linkId: string }) => j.linkId === "bc")).toMatchObject({ name: "Unnamed residential road" });
     expect(body.roads.features[1].properties.name).toBe("Unnamed residential road");
   });
 
@@ -402,7 +404,7 @@ describe("POST /api/boxes/:id/suggest", () => {
     const { boxId } = await createBox(app);
     await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: { residentNotes: ["Too hot at the crossing"] } });
     const summary = vi.mocked(boxes.suggester.suggest).mock.calls[0][0];
-    expect(summary.jams[0]).toEqual({ linkId: "bc", name: null, vc: 0.96, goesTo: [{ to: "D", share: 0.7 }, { to: "C", share: 0.3 }] });
+    expect(summary.jams.find((j: { linkId: string }) => j.linkId === "bc")).toEqual({ linkId: "bc", name: null, vc: 0.96, goesTo: [{ to: "D", share: 0.7 }, { to: "C", share: 0.3 }] });
     expect(summary.nodes).toContainEqual({ id: "B", signalised: true });
     expect(summary.links).toContainEqual({ id: "ab", from: "A", to: "B", name: "Commonwealth Ave West", lanes: 2, vc: 0.95 });
     expect(summary.residentNotes).toEqual(["Too hot at the crossing"]);
@@ -482,8 +484,8 @@ describe("POST /api/boxes/:id/suggest", () => {
     const { boxId } = await createBox(app);
     const body = (await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} })).json();
     expect(body.changes.map((c: { change: Change }) => c.change)).toEqual([
-      { type: "add_lane", link: "bc", count: 1 },
-      { type: "close_road", link: "ab" },
+      { type: "add_lane", link: "ab", count: 1 },
+      { type: "close_road", link: "bd" },
     ]);
     expect(body.dropped).toHaveLength(1);
     expect(body.notTested).toHaveLength(1);
