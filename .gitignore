@@ -1,5 +1,34 @@
+# Dependencies
 node_modules/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Build outputs
 dist/
+build/
+*.tsbuildinfo
+
+# Environment & secrets
 .env
+.env.local
 .env.*
+!.env.example
 *.log
+backend/.env
+
+# Local databases, caches & uploads
+*.db
+*.duckdb
+*.duckdb.wal
+*.osm.pbf
+*.sqlite
+*.sqlite3
+backend/data/
+backend/uploads/
+
+# OS & editor
+.DS_Store
+.vscode/
+.idea/
