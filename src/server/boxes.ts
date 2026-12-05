@@ -4,6 +4,7 @@ import type { AssignResult, assign } from "../sim/assign";
 import type { applyChange, BBox, Change, validateChange } from "../sim/changes";
 import type { Demand, Link, LinkId, Network, NodeId } from "../sim/network";
 import type { rank, Score, score } from "../sim/scores";
+import { linkDisplayName } from "../sim/osm";
 import type { selectLink } from "../sim/whereItGoes";
 import type { Storage } from "./storage";
 import type { Diagnosis, TurnCount } from "../shared/types";
@@ -54,7 +55,7 @@ type BoxRecord = {
 
 const MAX_BOX_M = 2000;
 const JAM_VC = 0.9;
-const JAMS_TRACED = 3;
+const JAMS_TRACED = 5;
 const MAX_REFINE_ROUNDS = 2;
 const MAX_REFINED_PER_ROUND = 2;
 const MAX_UPLOADS = 10;
@@ -110,29 +111,40 @@ function toRoads(net: Network, result: AssignResult): Roads {
     return {
       type: "Feature",
       geometry: { type: "LineString", coordinates },
-      properties: { linkId: link.id, name: link.name ?? null, vc: round(linkVc(link, result), 2), speedKmh, lanes: link.lanes },
+      properties: { linkId: link.id, name: linkDisplayName(link), vc: round(linkVc(link, result), 2), speedKmh, lanes: link.lanes },
     };
   });
   return { type: "FeatureCollection", features };
 }
 
+/**
+ * The worst jams with where their traffic goes. A road split into several links shows once (same name, same
+ * fullness), and a link no trip pair uses is left out, so every jam listed has somewhere its traffic goes.
+ */
 function findJams(deps: BoxDeps, net: Network, demand: Demand, result: AssignResult): Jam[] {
   const jammed = net.links
-    .map((link) => ({ link, vc: linkVc(link, result) }))
+    .map((link) => ({ link, vc: round(linkVc(link, result), 2) }))
     .filter((j) => j.vc >= JAM_VC)
     .sort((a, b) => b.vc - a.vc);
-  return jammed.map(({ link, vc }, i) => {
+  const seen = new Set<string>();
+  const jams: Jam[] = [];
+  for (const { link, vc } of jammed) {
+    if (jams.length >= JAMS_TRACED) break;
+    const name = linkDisplayName(link);
+    const key = `${name}|${vc}`;
+    if (name !== null && seen.has(key)) continue;
+    seen.add(key);
     const goesTo = new Map<NodeId, number>();
-    if (i < JAMS_TRACED) {
-      for (const od of deps.selectLink(net, demand, result, link.id)) goesTo.set(od.to, (goesTo.get(od.to) ?? 0) + od.share);
-    }
-    return {
+    for (const od of deps.selectLink(net, demand, result, link.id)) goesTo.set(od.to, (goesTo.get(od.to) ?? 0) + od.share);
+    if (goesTo.size === 0) continue;
+    jams.push({
       linkId: link.id,
-      name: link.name ?? null,
-      vc: round(vc, 2),
+      name,
+      vc,
       goesTo: [...goesTo].map(([to, share]) => ({ to, share: round(share, 2) })).sort((a, b) => b.share - a.share),
-    };
-  });
+    });
+  }
+  return jams;
 }
 
 /** What Gemini sees: the jams, and the nodes and links within one junction of them. */

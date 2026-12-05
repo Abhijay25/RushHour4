@@ -110,6 +110,39 @@ function pointAt(a: Point, b: Point, t: number, box: Box): Point {
   };
 }
 
+/** Green in a cycle after the time lost between phases. */
+const CYCLE_GREEN = 0.9;
+/** Green for the main road's phase, of two, by how many ranks below it the smallest road is (0, 1, 2+). */
+const MAIN_GREEN_SHARE = [DEFAULT_GREEN_SHARE, 0.5, 0.6];
+const RANKS = ["residential", "unclassified", "tertiary", "secondary", "primary", "trunk", "motorway"];
+/** Higher for bigger roads; a slip road ranks with the road it serves. */
+const roadRank = (l: Link) => RANKS.indexOf((l.roadType ?? "").replace(/_link$/, ""));
+
+const TYPE_NAMES: Record<string, string> = {
+  motorway: "Unnamed expressway", trunk: "Unnamed major road", primary: "Unnamed main road",
+  secondary: "Unnamed secondary road", tertiary: "Unnamed minor road", unclassified: "Unnamed minor road",
+  residential: "Unnamed residential road",
+};
+
+/** The road's name, or a readable one from its type when OSM has none; null when neither is known. */
+export function linkDisplayName(link: Link): string | null {
+  if (link.name) return link.name;
+  if (!link.roadType) return null;
+  if (link.roadType.endsWith("_link")) return "Slip road";
+  return TYPE_NAMES[link.roadType] ?? null;
+}
+
+/** Two approaches can share green when they arrive head on (opposite sides) or side by side. */
+function canShareGreen(a: Link, b: Link): boolean {
+  const arrive = (l: Link) => {
+    const g = l.geometry!;
+    return bearingDeg(toPoint(g[g.length - 2]), toPoint(g[g.length - 1]));
+  };
+  const d = Math.abs(((arrive(a) - arrive(b) + 540) % 360) - 180);
+  return d <= SHARE_PHASE_DEG || d >= 180 - SHARE_PHASE_DEG;
+}
+const SHARE_PHASE_DEG = 30;
+
 /** Compass bearing in degrees from a to b, 0 = north, 90 = east. */
 export function bearingDeg(a: Point, b: Point): number {
   const rad = Math.PI / 180;
@@ -304,7 +337,7 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
       if (lengthM === 0) continue;
       for (const p of [a, b]) if (!nodes.has(p.id)) nodes.set(p.id, { id: p.id, lat: p.lat, lng: p.lng });
       const geometry = part.map((p) => [p.lng, p.lat] as [number, number]);
-      const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
+      const base = { lengthM, freeSpeedKmh, capacityPerLaneVph, roadType: way.tags.highway, osmWayId: way.id, ...(way.tags.name ? { name: way.tags.name } : {}) };
       if (dirs.forward) {
         made.push({ id: `w${way.id}:${seg}:f`, from: a.id, to: b.id, lanes: lanes.forward, ...base, geometry });
         if (aEdge) entries.add(a.id);
@@ -330,7 +363,32 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
     const n = nodes.get(id);
     if (n) n.signalised = true;
   }
-  for (const l of links) if (nodes.get(l.to)?.signalised) l.greenShare = DEFAULT_GREEN_SHARE;
+  // At lights, approaches that come from opposite sides (or the same side) can share a phase; others need
+  // their own. One cycle's green is split over the phases, the main road's phase getting more when smaller
+  // roads meet it; roads of one rank share evenly.
+  const approaches = new Map<NodeId, Link[]>();
+  for (const l of links) if (nodes.get(l.to)?.signalised) approaches.set(l.to, [...(approaches.get(l.to) ?? []), l]);
+  for (const into of approaches.values()) {
+    const phases: Link[][] = [];
+    for (const l of [...into].sort((a, b) => roadRank(b) - roadRank(a))) {
+      const phase = phases.find((p) => p.every((o) => canShareGreen(l, o)));
+      if (phase) phase.push(l);
+      else phases.push([l]);
+    }
+    if (phases.length < 2) {
+      for (const l of into) l.greenShare = DEFAULT_GREEN_SHARE;
+      continue;
+    }
+    const top = roadRank(phases[0][0]);
+    const gap = top - Math.min(...into.map(roadRank));
+    // Weighted so two phases give the main road MAIN_GREEN_SHARE and the side road the rest of the cycle.
+    const main = MAIN_GREEN_SHARE[Math.min(gap, 2)];
+    const mainWeight = main / (CYCLE_GREEN - main);
+    const unit = CYCLE_GREEN / (mainWeight + phases.length - 1);
+    phases.forEach((p, i) => {
+      for (const l of p) l.greenShare = i === 0 ? mainWeight * unit : unit;
+    });
+  }
 
   const bannedTurns: Turn[] = [];
   for (const rel of relations) {

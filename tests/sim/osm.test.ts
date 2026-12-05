@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { assign } from "../../src/sim/assign";
 import type { Network, NodeId } from "../../src/sim/network";
 import type { BBox } from "../../src/sim/changes";
-import { networkFromOverpass, type OverpassJson } from "../../src/sim/osm";
+import { linkDisplayName, networkFromOverpass, type OverpassJson } from "../../src/sim/osm";
 
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/overpass-small.json", import.meta.url), "utf8")) as OverpassJson;
 const box: BBox = [103.76, 1.31, 103.77, 1.32];
@@ -73,13 +73,72 @@ describe("networkFromOverpass on the small fixture", () => {
     expect(net.links.some((l) => l.osmWayId === 106)).toBe(false);
   });
 
-  it("marks signal nodes and nodes within 30 m of a signal on the same way, with green share on approaches", () => {
+  it("marks signal nodes and nodes within 30 m of a signal on the same way, and gives the main road more green", () => {
     const signalised = net.nodes.filter((n) => n.signalised).map((n) => n.id).sort();
     expect(signalised).toEqual(["1", "11"]);
     for (const l of net.links) {
-      if (l.to === "1" || l.to === "11") expect(l.greenShare, l.id).toBe(0.45);
+      // Node 1: Main Road (primary) meets Cross Street (tertiary), two ranks apart.
+      if (l.to === "1") expect(l.greenShare, l.id).toBeCloseTo(l.roadType === "primary" ? 0.6 : 0.3, 9);
+      // Node 11: Main Road and Edge Road arrive head on, one phase, so the default.
+      else if (l.to === "11") expect(l.greenShare, l.id).toBe(0.45);
       else expect(l.greenShare, l.id).toBeUndefined();
     }
+  });
+
+  it("splits one cycle between the main road and all smaller roads where three ranks meet", () => {
+    const json: OverpassJson = { elements: [
+      { type: "node", id: 1, lat: 1.315, lon: 103.762 }, { type: "node", id: 2, lat: 1.315, lon: 103.765, tags: { highway: "traffic_signals" } },
+      { type: "node", id: 3, lat: 1.312, lon: 103.765 }, { type: "node", id: 4, lat: 1.318, lon: 103.765 },
+      { type: "way", id: 9, nodes: [1, 2], tags: { highway: "primary", oneway: "yes" } },
+      { type: "way", id: 10, nodes: [3, 2], tags: { highway: "secondary", oneway: "yes" } },
+      { type: "way", id: 11, nodes: [4, 2], tags: { highway: "residential", oneway: "yes" } },
+    ] };
+    const share = Object.fromEntries(networkFromOverpass(json, box).links.map((l) => [l.roadType, l.greenShare]));
+    expect(share.primary).toBe(0.6);
+    expect(share.secondary).toBeCloseTo(0.3, 9);
+    expect(share.residential).toBeCloseTo(0.3, 9);
+  });
+
+  it("gives side roads that cannot share green a phase each, within one cycle", () => {
+    // Main road both ways; a secondary road from the south and a residential road from the south-west
+    // would cross each other, so three phases: main 2 parts, each side road 1 part, of 0.9.
+    const json: OverpassJson = { elements: [
+      { type: "node", id: 1, lat: 1.315, lon: 103.762 }, { type: "node", id: 2, lat: 1.315, lon: 103.765, tags: { highway: "traffic_signals" } },
+      { type: "node", id: 3, lat: 1.312, lon: 103.765 }, { type: "node", id: 4, lat: 1.313, lon: 103.763 },
+      { type: "node", id: 5, lat: 1.315, lon: 103.768 },
+      { type: "way", id: 9, nodes: [1, 2, 5], tags: { highway: "primary" } },
+      { type: "way", id: 10, nodes: [3, 2], tags: { highway: "secondary", oneway: "yes" } },
+      { type: "way", id: 11, nodes: [4, 2], tags: { highway: "residential", oneway: "yes" } },
+    ] };
+    const into = networkFromOverpass(json, box).links.filter((l) => l.to === "2");
+    const share = (type: string) => into.filter((l) => l.roadType === type).map((l) => l.greenShare);
+    expect(share("primary")).toHaveLength(2);
+    for (const v of share("primary")) expect(v).toBeCloseTo(0.45, 9);
+    expect(share("secondary")[0]).toBeCloseTo(0.225, 9);
+    expect(share("residential")[0]).toBeCloseTo(0.225, 9);
+  });
+
+  it("gives every approach 0.45 green where roads of one rank meet", () => {
+    const json: OverpassJson = { elements: [
+      { type: "node", id: 1, lat: 1.315, lon: 103.762 }, { type: "node", id: 2, lat: 1.315, lon: 103.765, tags: { highway: "traffic_signals" } },
+      { type: "node", id: 3, lat: 1.315, lon: 103.768 }, { type: "node", id: 4, lat: 1.312, lon: 103.765 },
+      { type: "way", id: 9, nodes: [1, 2, 3], tags: { highway: "primary", oneway: "yes" } },
+      { type: "way", id: 10, nodes: [4, 2], tags: { highway: "primary_link", oneway: "yes" } },
+    ] };
+    const into = networkFromOverpass(json, box).links.filter((l) => l.to === "2");
+    expect(into.map((l) => l.greenShare)).toEqual([0.45, 0.45]);
+  });
+
+  it("keeps the OSM road type and gives unnamed roads a readable name", () => {
+    expect(link(net, "10", "1")).toMatchObject({ roadType: "primary" });
+    expect(linkDisplayName(link(net, "10", "1"))).toBe("Main Road");
+    const named = (highway: string) => linkDisplayName(networkFromOverpass(oneWay({ highway, oneway: "yes" }), box).links[0]);
+    expect(named("residential")).toBe("Unnamed residential road");
+    expect(named("unclassified")).toBe("Unnamed minor road");
+    expect(named("primary")).toBe("Unnamed main road");
+    expect(named("motorway_link")).toBe("Slip road");
+    expect(named("secondary_link")).toBe("Slip road");
+    expect(linkDisplayName({ id: "x", from: "a", to: "b", lengthM: 1, lanes: 1, freeSpeedKmh: 1, capacityPerLaneVph: 1 })).toBeNull();
   });
 
   it("turns a no_right_turn relation into a banned turn", () => {
