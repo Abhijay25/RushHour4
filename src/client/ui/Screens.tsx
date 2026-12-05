@@ -3,6 +3,7 @@ import { LIMITS } from "../../shared/validation";
 import type { VoiceNote } from "../device/voiceRecorder";
 import { MAX_RETRIES, type Action, type UploadState } from "../uploadState";
 import { clock, megabytes } from "./trim";
+import { PlaceField } from "./PlaceField";
 import { TrimSlider } from "./TrimSlider";
 import { VoiceRow } from "./VoiceRow";
 
@@ -193,20 +194,12 @@ export function ClipScreen({ s, dispatch, media, voice, onVoice, onUpload, onCan
           onChange={(t) => dispatch({ type: "setTrim", ...t })}
         />
 
-        <div className="field">
-          <label className="label" htmlFor="place">
-            Place <small>optional</small>
-          </label>
-          <input
-            className="input"
-            id="place"
-            value={s.place}
-            placeholder="Road names or a landmark"
-            autoComplete="off"
-            enterKeyHint="next"
-            onChange={(e) => dispatch({ type: "setPlace", place: e.currentTarget.value })}
-          />
-        </div>
+        <PlaceField
+          value={s.place}
+          located={!!s.placePin}
+          onType={(place) => dispatch({ type: "setPlace", place })}
+          onPick={(p) => dispatch({ type: "pickPlace", ...p })}
+        />
 
         <div className="field">
           <label className="label" htmlFor="note">

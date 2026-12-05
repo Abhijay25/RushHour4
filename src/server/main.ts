@@ -12,6 +12,7 @@ import { selectLink } from "../sim/whereItGoes";
 import { createDiagnoser } from "./diagnose";
 import { createFakeDiagnoser, createFakeGemini, createFakeStorage, createFakeSuggester, registerFakeCloud } from "./fakeCloud";
 import { loadBoxNetwork } from "./overpass";
+import { createFakePlaceSearch, createPlaceSearch } from "./places";
 import { createSuggester } from "./suggest";
 import { createGemini } from "./gemini";
 import { createStorage } from "./storage";
@@ -37,6 +38,7 @@ const deps: Deps = {
     ? createFakeDiagnoser()
     : createDiagnoser({ project: config.project, location: config.location, model: config.geminiModel }),
   sampleVideo: config.sampleVideo,
+  places: config.fakeCloud ? createFakePlaceSearch() : createPlaceSearch({ fetch }),
 };
 
 const storage = deps.storage;

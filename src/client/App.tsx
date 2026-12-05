@@ -101,7 +101,13 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
     }
   };
 
-  type CheckInput = { trim?: { startSec: number; endSec: number }; durationSec?: number; note?: string; place?: string };
+  type CheckInput = {
+    trim?: { startSec: number; endSec: number };
+    durationSec?: number;
+    note?: string;
+    place?: string;
+    placePin?: { postal: string; lat: number; lng: number };
+  };
 
   const check = (id: number, uploadId: string, s: CheckInput) => {
     const dispatch = dispatchFor(id);
@@ -113,6 +119,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
       endSec: s.trim?.endSec ?? s.durationSec ?? 0,
       note: s.note ?? "",
       place: s.place ?? "",
+      placePin: s.placePin,
       dispatch,
       signal: controller.signal,
     }).catch(() => {

@@ -16,6 +16,8 @@ import type { Storage } from "./storage";
 import type { Gemini } from "./gemini";
 import { registerBoxes, type BoxDeps } from "./boxes";
 import { registerDiagnose, type Diagnoser } from "./diagnose";
+import { parseGivenPlace, registerPlaces, type PlaceSearch } from "./places";
+import { registerReports } from "./reports";
 
 export type Deps = {
   storage: Storage;
@@ -23,6 +25,7 @@ export type Deps = {
   diagnoser?: Diagnoser;
   sampleVideo: { path: string; mimeType: string; durationSec: number };
   boxes?: BoxDeps;
+  places?: PlaceSearch;
 };
 
 /** Stored at uploads/{id}/meta.json so any Cloud Run instance can finish the upload. */
@@ -38,8 +41,11 @@ type UploadMeta = {
 const ID = /^[0-9a-f-]{36}$/;
 const metaPath = (id: string) => `uploads/${id}/meta.json`;
 
+/** Request logs leave out the query string, since place searches carry what the commuter typed. */
+export const requestForLog = (req: { method: string; url: string }) => ({ method: req.method, url: req.url.split("?")[0] });
+
 export function buildApp(deps: Deps) {
-  const app = Fastify({ logger: process.env.NODE_ENV === "production" });
+  const app = Fastify({ logger: process.env.NODE_ENV === "production" && { serializers: { req: requestForLog } } });
 
   app.get("/healthz", async () => ({ ok: true }));
 
@@ -102,7 +108,7 @@ export function buildApp(deps: Deps) {
 
   app.post<{
     Params: { id: string };
-    Body: { startSec?: number; endSec?: number; note?: string; place?: string };
+    Body: { startSec?: number; endSec?: number; note?: string; place?: unknown };
   }>("/api/uploads/:id/complete", async (req, reply) => {
     const { id } = req.params;
     const meta = ID.test(id) ? await deps.storage.readJson<UploadMeta>(metaPath(id)) : null;
@@ -112,6 +118,8 @@ export function buildApp(deps: Deps) {
     if (typeof startSec !== "number" || typeof endSec !== "number") {
       return reply.code(400).send({ message: "Missing trim range." });
     }
+    const given = parseGivenPlace(req.body.place);
+    if (!given.ok) return reply.code(400).send({ message: given.message });
     const range = checkKeptRange(startSec, endSec);
     if (!range.ok) return reply.code(400).send({ message: range.message });
     if (endSec > meta.durationSec + 1) return reply.code(400).send({ message: "The trim goes past the end of the video." });
@@ -121,7 +129,9 @@ export function buildApp(deps: Deps) {
     }
     const hasVoice = meta.voicePath ? await deps.storage.exists(meta.voicePath) : false;
     const note = typeof req.body.note === "string" ? req.body.note.slice(0, LIMITS.maxNoteChars).trim() : "";
-    const place = typeof req.body.place === "string" ? req.body.place.slice(0, 200).trim() : "";
+    const place = given.place.label;
+    const { postal, lat, lng } = given.place;
+    const location = lat !== undefined ? { postal, lat, lng } : {};
 
     try {
       const check = await deps.gemini.checkVideo({
@@ -134,7 +144,7 @@ export function buildApp(deps: Deps) {
         voiceUri: hasVoice ? deps.storage.gsUri(meta.voicePath!) : undefined,
         voiceMimeType: hasVoice ? meta.voiceMimeType : undefined,
       });
-      await deps.storage.writeJson(`uploads/${id}/check.json`, { check, startSec, endSec, note, place });
+      await deps.storage.writeJson(`uploads/${id}/check.json`, { check, startSec, endSec, note, place, ...location });
       return { uploadId: id, check };
     } catch (err) {
       req.log.error(err);
@@ -143,6 +153,10 @@ export function buildApp(deps: Deps) {
   });
 
   if (deps.boxes) registerBoxes(app, deps.storage, deps.boxes);
+
+  if (deps.places) registerPlaces(app, deps.places);
+
+  registerReports(app, deps.storage);
 
   if (deps.diagnoser) registerDiagnose(app, { storage: deps.storage, diagnoser: deps.diagnoser });
 
