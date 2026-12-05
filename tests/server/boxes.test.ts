@@ -3,6 +3,8 @@ import { buildApp, type Deps } from "../../src/server/app";
 import { createFakeSuggester } from "../../src/server/fakeCloud";
 import type { BoxDeps, SpeedSegment } from "../../src/server/boxes";
 import { parseSuggestion, type RawSuggestion } from "../../src/server/suggest";
+import { checkKey, diagnosisPath } from "../../src/server/checks";
+import { saveReport } from "../../src/server/reports";
 import type { AssignResult } from "../../src/sim/assign";
 import type { Change } from "../../src/sim/changes";
 import { rank, type Score } from "../../src/sim/scores";
@@ -116,6 +118,7 @@ function memoryStorage(): Deps["storage"] & { files: Map<string, unknown> } {
       files.set(p, JSON.parse(JSON.stringify(data)));
     }),
     readJson: vi.fn(async (p: string) => (files.has(p) ? structuredClone(files.get(p)) : null)) as Deps["storage"]["readJson"],
+    list: vi.fn(async (prefix: string) => [...files.keys()].filter((k) => k.startsWith(prefix))),
     gsUri: (p: string) => `gs://bucket/${p}`,
   };
 }
@@ -171,7 +174,7 @@ describe("POST /api/boxes", () => {
   it("returns the roads, calibration, jams and total in exactly the agreed shape", async () => {
     const { app } = setup();
     const body = await createBox(app);
-    expect(Object.keys(body).sort()).toEqual(["boxId", "calibration", "jams", "roads", "totalVehHours"]);
+    expect(Object.keys(body).sort()).toEqual(["boxId", "calibration", "jams", "roads", "totalVehHours", "uploadIds"]);
     expect(body.boxId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.calibration).toEqual({ matchPct: 87, usedLtaSpeeds: false });
     expect(body.totalVehHours).toBeCloseTo(190 / 2 + 48 + 92 + 50);
@@ -231,6 +234,50 @@ describe("POST /api/boxes", () => {
     );
     expect(boxes.speedsFromSegments).toHaveBeenCalledWith(expect.anything(), [SEGMENT]);
     expect(body.calibration).toEqual({ matchPct: 87, usedLtaSpeeds: true });
+  });
+
+  it("with no uploadIds, uses the diagnosed reports inside the box, passes their turn counts on and says which it used", async () => {
+    const { app, boxes, storage } = setup();
+    const inside = "11111111-2222-3333-4444-555555555555";
+    const outside = "21111111-2222-3333-4444-555555555555";
+    const turnCounts = [{ approach: "From the bottom of the frame", left: 9, straight: 46, right: 23, perMinutes: 3 }];
+    for (const [id, lat, lng] of [[inside, 1.314, 103.764], [outside, 1.35, 103.9]] as const) {
+      const c = { check: { ok: true, junctionType: "4-way", problems: [] }, startSec: 0, endSec: 60, note: "", place: "Clementi", lat, lng };
+      storage.files.set(`uploads/${id}/check.json`, c);
+      const diagnosis = { summary: "Short pocket", causes: [], turnCounts, signal: null, confidence: "medium" as const };
+      storage.files.set(diagnosisPath(id, checkKey(c)), diagnosis);
+      await saveReport(storage, id, checkKey(c), c, diagnosis);
+    }
+    const body = await createBox(app);
+    expect(body.uploadIds).toEqual([inside]);
+    expect(boxes.estimateDemand).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ uploads: [expect.objectContaining({ uploadId: inside, place: "Clementi", turnCounts })] }),
+    );
+  });
+
+  it("uses only the uploadIds given, even when reports are in the box, and an empty list means none", async () => {
+    const { app, storage } = setup();
+    const id = "11111111-2222-3333-4444-555555555555";
+    const c = { check: { ok: true, junctionType: "4-way", problems: [] }, startSec: 0, endSec: 60, place: "Clementi", lat: 1.314, lng: 103.764 };
+    storage.files.set(`uploads/${id}/check.json`, c);
+    const diagnosis = { summary: "x", causes: [], turnCounts: [], signal: null, confidence: "low" as const };
+    storage.files.set(diagnosisPath(id, checkKey(c)), diagnosis);
+    await saveReport(storage, id, checkKey(c), c, diagnosis);
+    expect((await createBox(app, { bbox: BBOX, uploadIds: [] })).uploadIds).toEqual([]);
+  });
+
+  it("leaves out uploadIds that have no check", async () => {
+    const { app } = setup();
+    const body = await createBox(app, { bbox: BBOX, uploadIds: ["11111111-2222-3333-4444-555555555555"] });
+    expect(body.uploadIds).toEqual([]);
+  });
+
+  it("returns a retryable 502 when the reports can't be read", async () => {
+    const { app, storage } = setup();
+    storage.list = vi.fn(async () => Promise.reject(new Error("gcs down")));
+    const res = await app.inject({ method: "POST", url: "/api/boxes", payload: { bbox: BBOX } });
+    expect(res.statusCode).toBe(502);
   });
 
   it("uses the hour given", async () => {

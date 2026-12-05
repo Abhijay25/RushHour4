@@ -1,9 +1,12 @@
-import { createHash } from "node:crypto";
 import { GoogleGenAI, Type } from "@google/genai";
 import type { FastifyInstance } from "fastify";
 import type { Diagnosis, Evidence, JamCause, SignalTiming, TurnCount } from "../shared/types";
 import type { CheckInput } from "./gemini";
 import type { Storage } from "./storage";
+import { checkKey, checkPath, diagnosisPath, type StoredCheck } from "./checks";
+import { saveReport } from "./reports";
+
+export { checkKey, diagnosisPath } from "./checks";
 
 /** Asks Gemini why the junction jams. Resolves with the model's raw JSON text. */
 export interface Diagnoser {
@@ -198,10 +201,6 @@ export function createDiagnoser(opts: { project: string; location: string; model
 }
 
 type StoredUpload = { videoPath: string; videoMimeType: string; voicePath?: string; voiceMimeType?: string };
-type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string };
-
-/** One file per check, so a new check never gets an old answer and an older run can't overwrite a newer one. */
-export const diagnosisPath = (id: string, key: string) => `uploads/${id}/diagnosis-${key}.json`;
 
 /** A failure reason that is safe to log: SDK errors can carry the upstream body, which can echo the commuter's note. */
 class DiagnoseFailure extends Error {}
@@ -210,17 +209,21 @@ const failureCode = (err: unknown) => (err instanceof DiagnoseFailure ? err.mess
 const ID = /^[0-9a-f-]{36}$/;
 const SERVER_ERROR = { message: "Something went wrong on our side.", retryable: true };
 
-/** Identifies one check of an upload: checking again with another trim, note or place gives a new key. */
-export function checkKey(c: StoredCheck): string {
-  return createHash("sha256").update(JSON.stringify([c.startSec, c.endSec, c.note ?? "", c.place ?? ""])).digest("hex").slice(0, 16);
-}
-
 /**
  * POST /api/uploads/:id/diagnose. The first answer is saved with its check, so repeat calls cost nothing.
  * Requests for the same check on this instance share one Gemini call.
  */
 export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage; diagnoser: Diagnoser }) {
   const { storage, diagnoser } = deps;
+
+  /** The diagnosis is the answer; a failed report save only means planners don't see it yet, so it is logged, not returned. */
+  async function report(req: { log: FastifyInstance["log"] }, id: string, key: string, check: StoredCheck, diagnosis: Diagnosis) {
+    try {
+      await saveReport(storage, id, key, check, diagnosis);
+    } catch (err) {
+      req.log.error({ uploadId: id, errName: err instanceof Error ? err.name : typeof err }, "saving report failed");
+    }
+  }
   const inFlight = new Map<string, Promise<Diagnosis>>();
 
   async function run(id: string, key: string, meta: StoredUpload, check: StoredCheck): Promise<Diagnosis> {
@@ -247,12 +250,15 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
     const meta = ID.test(id) ? await storage.readJson<StoredUpload>(`uploads/${id}/meta.json`) : null;
     if (!meta) return reply.code(404).send({ message: "Upload not found." });
 
-    const check = await storage.readJson<StoredCheck>(`uploads/${id}/check.json`);
+    const check = await storage.readJson<StoredCheck>(checkPath(id));
     if (!check) return reply.code(409).send({ message: "The video hasn't been checked yet." });
     const key = checkKey(check);
 
     const saved = await storage.readJson<Diagnosis>(diagnosisPath(id, key));
-    if (saved) return saved;
+    if (saved) {
+      await report(req, id, key, check, saved);
+      return saved;
+    }
 
     const flightKey = `${id}:${key}`;
     let work = inFlight.get(flightKey);
@@ -261,7 +267,9 @@ export function registerDiagnose(app: FastifyInstance, deps: { storage: Storage;
       inFlight.set(flightKey, work);
     }
     try {
-      return await work;
+      const diagnosis = await work;
+      await report(req, id, key, check, diagnosis);
+      return diagnosis;
     } catch (err) {
       req.log.error({ uploadId: id, reason: failureCode(err) }, "diagnosis failed");
       return reply.code(502).send(SERVER_ERROR);

@@ -32,6 +32,14 @@ describe("fake storage JSON", () => {
     expect(await storage.exists("uploads/b/meta.json")).toBe(false);
   });
 
+  it("lists objects under a prefix, and nothing for a prefix with no objects", async () => {
+    await storage.writeJson("reports/a.json", {});
+    await storage.writeJson("reports/b.json", {});
+    await storage.writeJson("uploads/a/check.json", {});
+    expect((await storage.list("reports/")).sort()).toEqual(["reports/a.json", "reports/b.json"]);
+    expect(await storage.list("boxes/")).toEqual([]);
+  });
+
   it("refuses paths that leave its folder", async () => {
     await expect(storage.writeJson("../escape.json", {})).rejects.toThrow();
   });

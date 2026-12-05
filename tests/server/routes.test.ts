@@ -9,6 +9,7 @@ function deps(): Deps {
       exists: vi.fn(async () => false),
       writeJson: vi.fn(async () => {}),
       readJson: vi.fn(async () => null) as Deps["storage"]["readJson"],
+      list: vi.fn(async () => []),
       gsUri: (path: string) => `gs://bucket/${path}`,
     },
     gemini: { checkVideo: vi.fn() },

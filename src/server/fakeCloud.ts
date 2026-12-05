@@ -1,7 +1,7 @@
 // Local stand-ins for Cloud Storage and Gemini, so the app runs end to end with FAKE_CLOUD=1.
 import { randomUUID } from "node:crypto";
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve, sep } from "node:path";
+import { appendFile, mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import fastifyStatic from "@fastify/static";
 import type { FastifyInstance } from "fastify";
 import type { Storage } from "./storage";
@@ -52,6 +52,17 @@ export function createFakeStorage(dir: string): FakeStorage {
       const full = fileFor(path);
       if (!(await exists(full))) return null;
       return JSON.parse(await readFile(full, "utf8")) as T;
+    },
+    async list(prefix) {
+      // Objects live in folders, so read the folder the prefix ends in and match the rest.
+      const folder = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/") + 1) : "";
+      const base = folder ? fileFor(folder) : root;
+      if (!(await exists(base))) return [];
+      const entries = await readdir(base, { recursive: true, withFileTypes: true });
+      return entries
+        .filter((e) => e.isFile())
+        .map((e) => relative(root, join(e.parentPath, e.name)).split(sep).join("/"))
+        .filter((p) => p.startsWith(prefix) && !p.startsWith(".sessions/"));
     },
     gsUri: (path) => `gs://fake-bucket/${path}`,
   };

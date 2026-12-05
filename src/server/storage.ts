@@ -8,6 +8,8 @@ export interface Storage {
   exists(path: string): Promise<boolean>;
   writeJson(path: string, data: unknown): Promise<void>;
   readJson<T = unknown>(path: string): Promise<T | null>;
+  /** Paths of the objects whose path starts with prefix. */
+  list(prefix: string): Promise<string[]>;
   gsUri(path: string): string;
 }
 
@@ -37,6 +39,10 @@ export function createStorage(bucketName: string): Storage {
       if (!e) return null;
       const [buf] = await file.download();
       return JSON.parse(buf.toString("utf8"));
+    },
+    async list(prefix) {
+      const [files] = await bucket.getFiles({ prefix });
+      return files.map((f) => f.name);
     },
     gsUri: (path) => `gs://${bucketName}/${path}`,
   };

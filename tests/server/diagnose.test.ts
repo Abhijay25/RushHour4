@@ -67,6 +67,7 @@ function deps(files: Record<string, unknown>, answer: string | Error | (() => Pr
         store.set(path, data);
       }),
       readJson: vi.fn(async (path: string) => (store.get(path) ?? null) as never),
+      list: vi.fn(async (prefix: string) => [...store.keys()].filter((k) => k.startsWith(prefix))),
       gsUri: (path: string) => `gs://bucket/${path}`,
     },
     gemini: { checkVideo: vi.fn() },
