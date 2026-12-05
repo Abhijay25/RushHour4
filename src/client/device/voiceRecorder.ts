@@ -27,21 +27,52 @@ export function createVoiceRecorder(opts: {
   let chunks: Blob[] = [];
   let ticker: ReturnType<typeof setInterval> | undefined;
   let startedAt = 0;
-  let stopping: Promise<VoiceNote> | undefined;
-  let rejectStopping: ((e: Error) => void) | undefined;
+  let starting: Promise<void> | undefined;
+  /** Set while a stop() caller waits for the recorder to hand over its data. */
+  let pendingStop: { promise: Promise<VoiceNote>; resolve: (n: VoiceNote) => void; reject: (e: Error) => void } | undefined;
   // Bumped by cancel so a start() still waiting on the permission prompt knows to back out.
   let session = 0;
 
   function release() {
     if (ticker !== undefined) clearInterval(ticker);
     ticker = undefined;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      if (recorder.state !== "inactive") recorder.stop();
+    }
     stream?.getTracks().forEach((t) => t.stop());
     stream = undefined;
     recorder = undefined;
     chunks = [];
   }
 
-  async function start() {
+  function settleStop(result: VoiceNote | Error) {
+    const waiting = pendingStop;
+    pendingStop = undefined;
+    if (!waiting) return;
+    if (result instanceof Error) waiting.reject(result);
+    else waiting.resolve(result);
+  }
+
+  /** The recorder stopped: because stop() asked, at maxSec, or by itself (mic unplugged). */
+  function onRecorderStop(rec: MediaRecorder) {
+    const mimeType = rec.mimeType || MIME_TYPES[0];
+    const blob = new Blob(chunks, { type: mimeType });
+    const durationSec = Math.min(opts.maxSec, Math.round((Date.now() - startedAt) / 100) / 10);
+    const asked = pendingStop !== undefined;
+    release();
+    if (blob.size === 0) {
+      settleStop(new Error("Nothing was recorded."));
+      return;
+    }
+    const note = { blob, mimeType, durationSec };
+    if (asked) settleStop(note);
+    else opts.onAutoStop(note);
+  }
+
+  async function begin() {
     if (typeof MediaRecorder === "undefined" || typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       throw namedError("Unsupported", "This browser can't record audio.");
     }
@@ -65,55 +96,70 @@ export function createVoiceRecorder(opts: {
     }
 
     stream = s;
-    stopping = undefined;
     chunks = [];
-    const rec = new MediaRecorder(s, { mimeType });
-    recorder = rec;
-    rec.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
-    };
-    rec.start();
+    try {
+      const rec = new MediaRecorder(s, { mimeType });
+      recorder = rec;
+      rec.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onstop = () => onRecorderStop(rec);
+      rec.onerror = () => {
+        release();
+        settleStop(new Error("Recording failed."));
+      };
+      rec.start();
+    } catch (err) {
+      release();
+      throw err;
+    }
     startedAt = Date.now();
     let sec = 0;
     ticker = setInterval(() => {
       sec++;
       opts.onTick(sec);
       if (sec >= opts.maxSec) {
-        void stop().then(opts.onAutoStop, () => {});
+        clearInterval(ticker);
+        ticker = undefined;
+        recorder?.stop();
       }
     }, 1000);
   }
 
+  function start(): Promise<void> {
+    if (starting) return starting;
+    if (recorder) return Promise.resolve();
+    const p = begin();
+    starting = p;
+    const clear = () => {
+      if (starting === p) starting = undefined;
+    };
+    p.then(clear, clear);
+    return p;
+  }
+
   function stop(): Promise<VoiceNote> {
-    if (stopping) return stopping;
+    if (pendingStop) return pendingStop.promise;
     const rec = recorder;
     if (!rec) return Promise.reject(new Error("Not recording."));
     if (ticker !== undefined) clearInterval(ticker);
     ticker = undefined;
-    const durationSec = Math.min(opts.maxSec, Math.round((Date.now() - startedAt) / 100) / 10);
-    stopping = new Promise<VoiceNote>((resolve, reject) => {
-      rejectStopping = reject;
-      rec.onstop = () => {
-        const mimeType = rec.mimeType || MIME_TYPES[0];
-        const blob = new Blob(chunks, { type: mimeType });
-        release();
-        resolve({ blob, mimeType, durationSec });
-      };
-      rec.stop();
+    let resolve!: (n: VoiceNote) => void;
+    let reject!: (e: Error) => void;
+    const promise = new Promise<VoiceNote>((res, rej) => {
+      resolve = res;
+      reject = rej;
     });
-    return stopping;
+    pendingStop = { promise, resolve, reject };
+    rec.stop();
+    return promise;
   }
 
   function cancel() {
     session++;
-    if (recorder) {
-      recorder.onstop = null;
-      recorder.ondataavailable = null;
-      if (recorder.state !== "inactive") recorder.stop();
-    }
+    starting = undefined;
     release();
-    if (stopping) rejectStopping?.(new DOMException("Recording cancelled", "AbortError"));
-    stopping = undefined;
+    settleStop(new DOMException("Recording cancelled", "AbortError"));
   }
 
   return { start, stop, cancel };

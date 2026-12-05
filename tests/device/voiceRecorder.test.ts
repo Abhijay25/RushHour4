@@ -16,6 +16,7 @@ class FakeStream {
 }
 
 let supported: string[] = [];
+let knobs: { throwInCtor?: boolean; throwOnStart?: boolean; dataSize: number } = { dataSize: 100 };
 let recorders: FakeMediaRecorder[] = [];
 
 class FakeMediaRecorder {
@@ -25,22 +26,25 @@ class FakeMediaRecorder {
   state: "inactive" | "recording" = "inactive";
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
+  onerror: (() => void) | null = null;
   constructor(
     public stream: FakeStream,
     public options: { mimeType?: string },
   ) {
+    if (knobs.throwInCtor) throw new Error("NotSupportedError");
     recorders.push(this);
   }
   get mimeType() {
     return this.options.mimeType ?? "";
   }
   start() {
+    if (knobs.throwOnStart) throw new Error("InvalidStateError");
     this.state = "recording";
   }
   stop() {
     if (this.state === "inactive") return;
     this.state = "inactive";
-    this.ondataavailable?.({ data: new Blob([new Uint8Array(100)]) });
+    this.ondataavailable?.({ data: new Blob([new Uint8Array(knobs.dataSize)]) });
     queueMicrotask(() => this.onstop?.());
   }
 }
@@ -52,6 +56,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   supported = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg"];
   recorders = [];
+  knobs = { dataSize: 100 };
   stream = new FakeStream();
   getUserMedia = vi.fn(async () => stream);
   vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
@@ -156,5 +161,99 @@ describe("voice recorder", () => {
     await started.catch(() => {});
     expect(stream.tracks[0].stopped).toBe(true);
     expect(recorders).toHaveLength(0);
+  });
+
+  it("releases the mic when the recorder can't be created", async () => {
+    knobs.throwInCtor = true;
+    const { rec } = make();
+    await expect(rec.start()).rejects.toThrow();
+    expect(stream.tracks[0].stopped).toBe(true);
+  });
+
+  it("releases the mic when the recorder fails to start", async () => {
+    knobs.throwOnStart = true;
+    const { rec, ticks } = make();
+    await expect(rec.start()).rejects.toThrow();
+    expect(stream.tracks[0].stopped).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ticks).toEqual([]);
+  });
+
+  it("ignores a second start while recording, so one cancel releases everything", async () => {
+    const streams = [new FakeStream(), new FakeStream()];
+    getUserMedia.mockImplementation(async () => streams.shift()!);
+    const first = streams[0];
+    const { rec, ticks } = make();
+    await rec.start();
+    await rec.start();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(recorders).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ticks).toEqual([1, 2]);
+    rec.cancel();
+    expect(first.tracks[0].stopped).toBe(true);
+  });
+
+  it("ignores a second start while the permission prompt is open", async () => {
+    let grant!: (s: FakeStream) => void;
+    getUserMedia.mockReturnValue(new Promise((r) => (grant = r)));
+    const { rec } = make();
+    const a = rec.start();
+    const b = rec.start();
+    grant(stream);
+    await Promise.all([a, b]);
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(recorders).toHaveLength(1);
+  });
+
+  it("rejects stop when nothing was recorded, and releases the mic", async () => {
+    knobs.dataSize = 0;
+    const { rec } = make();
+    await rec.start();
+    await expect(rec.stop()).rejects.toThrow(/nothing was recorded/i);
+    expect(stream.tracks[0].stopped).toBe(true);
+  });
+
+  it("does not call onAutoStop with an empty recording", async () => {
+    knobs.dataSize = 0;
+    const { rec, autoStops } = make(2);
+    await rec.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(autoStops).toHaveLength(0);
+    expect(stream.tracks[0].stopped).toBe(true);
+  });
+
+  it("treats a recorder error as the end: releases the mic and stops ticking", async () => {
+    const { rec, ticks } = make();
+    await rec.start();
+    recorders[0].onerror?.();
+    expect(stream.tracks[0].stopped).toBe(true);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ticks).toEqual([]);
+    await expect(rec.stop()).rejects.toThrow();
+  });
+
+  it("treats an unexpected stop (mic unplugged) as the end and hands over what was recorded", async () => {
+    const { rec, autoStops, ticks } = make();
+    await rec.start();
+    await vi.advanceTimersByTimeAsync(2000);
+    recorders[0].stop();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stream.tracks[0].stopped).toBe(true);
+    expect(autoStops).toHaveLength(1);
+    expect(autoStops[0].durationSec).toBe(2);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(ticks).toEqual([1, 2]);
+  });
+
+  it("can record again after a recording ends", async () => {
+    const { rec } = make();
+    await rec.start();
+    await rec.stop();
+    stream = new FakeStream();
+    getUserMedia.mockImplementation(async () => stream);
+    await rec.start();
+    expect(recorders).toHaveLength(2);
+    expect((await rec.stop()).blob.size).toBe(100);
   });
 });
