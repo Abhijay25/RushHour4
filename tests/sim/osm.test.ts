@@ -78,11 +78,25 @@ describe("networkFromOverpass on the small fixture", () => {
     expect(signalised).toEqual(["1", "11"]);
     for (const l of net.links) {
       // Node 1: Main Road (primary) meets Cross Street (tertiary), two ranks apart.
-      if (l.to === "1") expect(l.greenShare, l.id).toBe(l.roadType === "primary" ? 0.6 : 0.3);
+      if (l.to === "1") expect(l.greenShare, l.id).toBeCloseTo(l.roadType === "primary" ? 0.6 : 0.3, 9);
       // Node 11: Main Road (primary) meets Edge Road (secondary), one rank apart.
-      else if (l.to === "11") expect(l.greenShare, l.id).toBe(l.roadType === "primary" ? 0.5 : 0.4);
+      else if (l.to === "11") expect(l.greenShare, l.id).toBeCloseTo(l.roadType === "primary" ? 0.5 : 0.4, 9);
       else expect(l.greenShare, l.id).toBeUndefined();
     }
+  });
+
+  it("splits one cycle between the main road and all smaller roads where three ranks meet", () => {
+    const json: OverpassJson = { elements: [
+      { type: "node", id: 1, lat: 1.315, lon: 103.762 }, { type: "node", id: 2, lat: 1.315, lon: 103.765, tags: { highway: "traffic_signals" } },
+      { type: "node", id: 3, lat: 1.312, lon: 103.765 }, { type: "node", id: 4, lat: 1.318, lon: 103.765 },
+      { type: "way", id: 9, nodes: [1, 2], tags: { highway: "primary", oneway: "yes" } },
+      { type: "way", id: 10, nodes: [3, 2], tags: { highway: "secondary", oneway: "yes" } },
+      { type: "way", id: 11, nodes: [4, 2], tags: { highway: "residential", oneway: "yes" } },
+    ] };
+    const share = Object.fromEntries(networkFromOverpass(json, box).links.map((l) => [l.roadType, l.greenShare]));
+    expect(share.primary).toBe(0.6);
+    expect(share.secondary).toBeCloseTo(0.3, 9);
+    expect(share.residential).toBeCloseTo(0.3, 9);
   });
 
   it("gives every approach 0.45 green where roads of one rank meet", () => {

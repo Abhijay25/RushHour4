@@ -110,9 +110,10 @@ function pointAt(a: Point, b: Point, t: number, box: Box): Point {
   };
 }
 
-/** Green for the main road, and for a side road, by how many road ranks apart they are (1, or 2 and more). */
+/** Green in a cycle after the time lost between phases. */
+const CYCLE_GREEN = 0.9;
+/** Green for the main road by how many ranks below it the smallest road is (0, 1, or 2 and more). */
 const MAIN_GREEN_SHARE = [DEFAULT_GREEN_SHARE, 0.5, 0.6];
-const SIDE_GREEN_SHARE = [DEFAULT_GREEN_SHARE, 0.4, 0.3];
 const RANKS = ["residential", "unclassified", "tertiary", "secondary", "primary", "trunk", "motorway"];
 /** Higher for bigger roads; a slip road ranks with the road it serves. */
 const roadRank = (l: Link) => RANKS.indexOf((l.roadType ?? "").replace(/_link$/, ""));
@@ -357,10 +358,9 @@ export function networkFromOverpass(json: OverpassJson, [west, south, east, nort
   for (const into of approaches.values()) {
     const top = Math.max(...into.map(roadRank));
     const gap = top - Math.min(...into.map(roadRank));
-    for (const l of into) {
-      const below = top - roadRank(l);
-      l.greenShare = gap === 0 ? DEFAULT_GREEN_SHARE : below === 0 ? MAIN_GREEN_SHARE[Math.min(gap, 2)] : SIDE_GREEN_SHARE[Math.min(below, 2)];
-    }
+    // Two phases share one cycle: the main road, then every smaller road together.
+    const main = gap === 0 ? DEFAULT_GREEN_SHARE : MAIN_GREEN_SHARE[Math.min(gap, 2)];
+    for (const l of into) l.greenShare = roadRank(l) === top ? main : CYCLE_GREEN - main;
   }
 
   const bannedTurns: Turn[] = [];
