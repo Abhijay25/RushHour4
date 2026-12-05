@@ -12,7 +12,7 @@ const UPLOAD_PREFIX = "/fake-gcs/upload/";
 const READ_PREFIX = "/fake-gcs/read/";
 const MAX_CHUNK_BYTES = 64 * 1024 * 1024;
 
-type Session = { path: string; received: number; done: boolean };
+type Session = { path: string; received: number; done: boolean; queue: Promise<unknown> };
 
 export type FakeStorage = Storage & { dir: string; sessions: Map<string, Session> };
 
@@ -32,7 +32,7 @@ export function createFakeStorage(dir: string): FakeStorage {
     async createUploadUrl(path) {
       fileFor(path);
       const id = randomUUID();
-      sessions.set(id, { path, received: 0, done: false });
+      sessions.set(id, { path, received: 0, done: false, queue: Promise.resolve() });
       return `${UPLOAD_PREFIX}${id}`;
     },
     async createReadUrl(path) {
@@ -80,18 +80,28 @@ export function registerFakeCloud(storage: FakeStorage) {
       if (!range) return reply.code(400).send({ message: "Bad Content-Range." });
 
       const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (!range.status && body.length !== range.end - range.start + 1) {
+        return reply.code(400).send({ message: "Chunk size does not match Content-Range." });
+      }
       const partFile = join(sessionDir, req.params.id);
-      if (!session.done && !range.status && range.start === session.received) {
-        if (body.length !== range.end - range.start + 1) return reply.code(400).send({ message: "Chunk size does not match Content-Range." });
-        await appendFile(partFile, body);
-        session.received += body.length;
-        if (session.received === range.total) {
+
+      // One request at a time per session, so retried chunks cannot both pass the offset check.
+      const work = session.queue.then(async () => {
+        if (!session.done && !range.status && range.start === session.received) {
+          await appendFile(partFile, body);
+          session.received += body.length;
+        }
+        if (!session.done && session.received === range.total) {
+          // If this fails, received stays at total and the next PUT tries again.
           const target = resolve(storage.dir, session.path);
           await mkdir(dirname(target), { recursive: true });
           await rename(partFile, target);
           session.done = true;
         }
-      }
+      });
+      session.queue = work.catch(() => {});
+      await work;
+
       if (session.done) return reply.code(200).send({ name: session.path });
       if (session.received > 0) reply.header("range", `bytes=0-${session.received - 1}`);
       return reply.code(308).send();

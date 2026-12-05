@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -80,6 +80,29 @@ describe("fake resumable upload", () => {
     const url = await storage.createUploadUrl("uploads/u4/video.mp4", "video/mp4", undefined);
     const res = await put(url, `bytes 0-${size - 1}/${size}`, Buffer.alloc(size));
     expect(res.statusCode).toBe(200);
+  });
+
+  it("stores each byte once when retried chunks arrive at the same time", async () => {
+    const url = await storage.createUploadUrl("uploads/u6/video.mp4", "video/mp4", undefined);
+    const chunk = Buffer.from("abcd");
+    await Promise.all([put(url, "bytes 0-3/10", chunk), put(url, "bytes 0-3/10", chunk), put(url, "bytes 0-3/10", chunk)]);
+    const status = await put(url, "bytes */10");
+    expect(status.headers.range).toBe("bytes=0-3");
+    expect((await put(url, "bytes 4-9/10", Buffer.from("efghij"))).statusCode).toBe(200);
+    expect(await readFile(join(dir, "uploads/u6/video.mp4"), "utf8")).toBe("abcdefghij");
+  });
+
+  it("keeps a failed finish retryable: the status probe publishes the object once it can", async () => {
+    const url = await storage.createUploadUrl("uploads/u7/video.mp4", "video/mp4", undefined);
+    // A non-empty folder at the target path makes the final rename fail.
+    await mkdir(join(dir, "uploads/u7/video.mp4"), { recursive: true });
+    await writeFile(join(dir, "uploads/u7/video.mp4/blocker"), "x");
+    expect((await put(url, "bytes 0-9/10", Buffer.from("abcdefghij"))).statusCode).toBe(500);
+    expect(await storage.exists("uploads/u7/video.mp4/blocker")).toBe(true);
+
+    await rm(join(dir, "uploads/u7/video.mp4"), { recursive: true });
+    expect((await put(url, "bytes */10")).statusCode).toBe(200);
+    expect(await readFile(join(dir, "uploads/u7/video.mp4"), "utf8")).toBe("abcdefghij");
   });
 
   it("returns 404 for an unknown session", async () => {
