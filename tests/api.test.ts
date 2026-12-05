@@ -16,6 +16,7 @@ function fakeDeps(): Deps & { objects: Map<string, unknown> } {
     objects,
     storage: {
       createUploadUrl: vi.fn(async (path: string) => `https://upload/${path}`),
+      createReadUrl: vi.fn(async (path: string) => `https://read/${path}`),
       exists: vi.fn(async (path: string) => objects.has(path)),
       writeJson: vi.fn(async (path: string, data: unknown) => void objects.set(path, data)),
       readJson: vi.fn(async (path: string) => (objects.has(path) ? objects.get(path) : null)) as Deps["storage"]["readJson"],
