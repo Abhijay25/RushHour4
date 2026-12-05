@@ -6,3 +6,7 @@ pydantic==2.11.4
 google-genai==1.16.1
 python-multipart==0.0.20
 duckdb==1.2.2
+numpy==2.2.4
+scipy==1.15.2
+networkx==3.4.2
+pytest==8.3.5

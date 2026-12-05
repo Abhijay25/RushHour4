@@ -80,18 +80,7 @@ function ensureTrafficLayers(
   rasterUrl: string,
   roadsGeoJson: GeoJSON.FeatureCollection
 ) {
-  // On vector basemaps (Minimal Dark), place traffic ABOVE all roads but BELOW street-name labels
-  const firstLabelLayerId = map
-    .getStyle()
-    .layers?.find(
-      (layer) =>
-        layer.type === 'symbol' &&
-        (layer.id.toLowerCase().includes('label') ||
-          layer.id.toLowerCase().includes('name') ||
-          layer.id.toLowerCase().includes('place'))
-    )?.id;
-
-  // 1. Zoomed-out CFD-style truly-averaged 2D raster heatmap
+  // 1. Zoomed-out CFD-style truly-averaged 2D raster heatmap (on top of basemap, translucent)
   if (!map.getSource(CFD_RASTER_SOURCE_ID)) {
     map.addSource(CFD_RASTER_SOURCE_ID, {
       type: 'image',
@@ -101,31 +90,28 @@ function ensureTrafficLayers(
   }
 
   if (!map.getLayer(CFD_RASTER_LAYER_ID)) {
-    map.addLayer(
-      {
-        id: CFD_RASTER_LAYER_ID,
-        type: 'raster',
-        source: CFD_RASTER_SOURCE_ID,
-        paint: {
-          'raster-resampling': 'linear',
-          'raster-opacity': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            10.5,
-            0.7,
-            13.0,
-            0.6,
-            13.8,
-            0.0,
-          ],
-        },
+    map.addLayer({
+      id: CFD_RASTER_LAYER_ID,
+      type: 'raster',
+      source: CFD_RASTER_SOURCE_ID,
+      paint: {
+        'raster-resampling': 'linear',
+        'raster-opacity': [
+          'interpolate',
+          ['linear'],
+          ['zoom'],
+          10.5,
+          0.55,
+          13.0,
+          0.48,
+          13.8,
+          0.0,
+        ],
       },
-      firstLabelLayerId
-    );
+    });
   }
 
-  // 2. Zoomed-in OSM curved roads: higher opacity + zero blur eliminates bright intersection double-blending
+  // 2. Zoomed-in OSM curved roads (on top of basemap, clean translucent highlight)
   if (!map.getSource(ROADS_SOURCE_ID)) {
     map.addSource(ROADS_SOURCE_ID, {
       type: 'geojson',
@@ -134,24 +120,21 @@ function ensureTrafficLayers(
   }
 
   if (!map.getLayer(ROADS_LINE_LAYER_ID)) {
-    map.addLayer(
-      {
-        id: ROADS_LINE_LAYER_ID,
-        type: 'line',
-        source: ROADS_SOURCE_ID,
-        minzoom: 13.0,
-        layout: {
-          'line-cap': 'butt',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': CONGESTION_COLOR_EXPR,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 13.0, 2.5, 15.0, 4.5, 17.5, 7.5],
-          'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.0, 0.0, 13.6, 0.85],
-        },
+    map.addLayer({
+      id: ROADS_LINE_LAYER_ID,
+      type: 'line',
+      source: ROADS_SOURCE_ID,
+      minzoom: 13.0,
+      layout: {
+        'line-cap': 'butt',
+        'line-join': 'round',
       },
-      firstLabelLayerId
-    );
+      paint: {
+        'line-color': CONGESTION_COLOR_EXPR,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.0, 2.5, 15.0, 4.5, 17.5, 7.5],
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.0, 0.0, 13.6, 0.72],
+      },
+    });
   }
 }
 

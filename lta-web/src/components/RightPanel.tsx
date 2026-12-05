@@ -1,18 +1,25 @@
 import {
+  AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Clock,
+  Loader2,
   RefreshCw,
   Sparkles,
   SquareDashedMousePointer,
   Trash2,
 } from 'lucide-react';
-import type { BoundingBox, TrafficSnapshot } from '../types/map';
+import type { BboxAnalysisResponse, BoundingBox, TrafficSnapshot } from '../types/map';
 
 interface RightPanelProps {
   isSelectingBox: boolean;
   selectedBox: BoundingBox | null;
   onToggleSelectBox: () => void;
   onClearBox: () => void;
+  onAnalyzeBox: () => void;
+  analyzing: boolean;
+  analysisResult: BboxAnalysisResponse | null;
+  analysisError: string | null;
   snapshots: TrafficSnapshot[];
   activeSnapshot: TrafficSnapshot | null;
   onSelectSnapshot: (snapshotId: string) => void;
@@ -32,11 +39,84 @@ function formatSgtTime(iso: string): string {
   });
 }
 
+function formatActionLabel(action: string): string {
+  return action.replace(/_/g, ' ');
+}
+
+function renderSimpleMarkdown(md: string) {
+  const lines = md.split('\n');
+  return lines.map((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed) return <div key={idx} className="h-2" />;
+    if (trimmed.startsWith('### ')) {
+      return (
+        <h3
+          key={idx}
+          className="mt-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-sky-300 first:mt-0"
+        >
+          {trimmed.slice(4)}
+        </h3>
+      );
+    }
+    if (trimmed.startsWith('## ')) {
+      return (
+        <h3 key={idx} className="mt-3 mb-1 text-xs font-semibold text-slate-100 first:mt-0">
+          {trimmed.slice(3)}
+        </h3>
+      );
+    }
+
+    const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
+    const content = isBullet ? trimmed.slice(2) : trimmed;
+
+    // Render **bold** and `code` spans cleanly
+    const parts = content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, pIdx) => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        return (
+          <strong key={pIdx} className="font-semibold text-slate-100">
+            {part.slice(2, -2)}
+          </strong>
+        );
+      }
+      if (part.startsWith('`') && part.endsWith('`')) {
+        return (
+          <code
+            key={pIdx}
+            className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[10px] text-sky-200"
+          >
+            {part.slice(1, -1)}
+          </code>
+        );
+      }
+      return part;
+    });
+
+    if (isBullet) {
+      return (
+        <div key={idx} className="flex gap-1.5 text-[11.5px] leading-relaxed text-slate-300">
+          <span className="text-sky-400">•</span>
+          <span>{parts}</span>
+        </div>
+      );
+    }
+
+    return (
+      <p key={idx} className="text-[11.5px] leading-relaxed text-slate-300">
+        {parts}
+      </p>
+    );
+  });
+}
+
 export function RightPanel({
   isSelectingBox,
   selectedBox,
   onToggleSelectBox,
   onClearBox,
+  onAnalyzeBox,
+  analyzing,
+  analysisResult,
+  analysisError,
   snapshots,
   activeSnapshot,
   onSelectSnapshot,
@@ -52,8 +132,10 @@ export function RightPanel({
       )
     : 0;
 
+  const rec = analysisResult?.math_report.recommended_candidate ?? null;
+
   return (
-    <aside className="z-10 flex h-full w-84 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/95 backdrop-blur">
+    <aside className="z-10 flex h-full w-92 shrink-0 flex-col border-l border-slate-800/80 bg-slate-950/95 backdrop-blur">
       {/* Section 1: Area Box Selector */}
       <div className="border-b border-slate-800/80 p-4">
         <div className="mb-2 flex items-center justify-between">
@@ -73,8 +155,8 @@ export function RightPanel({
         </div>
 
         <p className="mb-3 text-xs text-slate-400">
-          Highlight a road corridor or junction on the map to evaluate traffic flow and generate
-          layout improvements.
+          Highlight a road corridor or junction on the map to run spillover-safe traffic math and
+          generate Gemini LTA recommendations.
         </p>
 
         <button
@@ -95,75 +177,132 @@ export function RightPanel({
         </button>
 
         {selectedBox && (
-          <div className="mt-3 rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5">
-            <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-sky-300">
-              Selected Bounding Box
-            </div>
-            <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px] text-slate-300">
-              <div>
-                SW: {selectedBox.minLat.toFixed(4)}, {selectedBox.minLng.toFixed(4)}
-              </div>
-              <div>
-                NE: {selectedBox.maxLat.toFixed(4)}, {selectedBox.maxLng.toFixed(4)}
-              </div>
-            </div>
+          <div className="mt-2.5 flex items-center justify-between rounded-lg border border-sky-500/30 bg-sky-500/5 px-2.5 py-1.5 font-mono text-[10px] text-slate-300">
+            <span>
+              SW {selectedBox.minLat.toFixed(4)}, {selectedBox.minLng.toFixed(4)}
+            </span>
+            <span>
+              NE {selectedBox.maxLat.toFixed(4)}, {selectedBox.maxLng.toFixed(4)}
+            </span>
           </div>
         )}
       </div>
 
       {/* Section 2: Gemini Suggestions */}
-      <div className="flex flex-1 flex-col overflow-y-auto p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-3.5 w-3.5 text-purple-400" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Gemini Suggestions
+              Gemini Advisory
             </h2>
           </div>
-          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-            UI Preview
-          </span>
+          {analysisResult && (
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              {analysisResult.model_used} · {analysisResult.math_report.runtime_ms.toFixed(0)}ms
+            </span>
+          )}
         </div>
 
         <button
           type="button"
-          disabled={!selectedBox}
-          title={selectedBox ? 'Gemini analysis will be wired next' : 'Draw a box on the map first'}
-          className={`mb-4 flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${
-            selectedBox
-              ? 'bg-gradient-to-r from-sky-500 to-purple-600 text-white opacity-85 hover:opacity-100'
+          onClick={onAnalyzeBox}
+          disabled={!selectedBox || analyzing}
+          className={`mb-4 flex w-full shrink-0 items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition ${
+            selectedBox && !analyzing
+              ? 'bg-gradient-to-r from-sky-500 to-purple-600 text-white shadow hover:brightness-110'
               : 'cursor-not-allowed border border-slate-800 bg-slate-900 text-slate-500'
           }`}
         >
-          <span>Analyze Selected Area</span>
-          <ArrowRight className="h-3.5 w-3.5" />
+          {analyzing ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>Running Traffic Math &amp; Gemini…</span>
+            </>
+          ) : (
+            <>
+              <span>Analyze Selected Area</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </>
+          )}
         </button>
 
-        {!selectedBox ? (
+        {analysisError && (
+          <div className="mb-3 rounded-lg border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
+            <div className="mb-1 flex items-center gap-1.5 font-semibold">
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+              Analysis Failed
+            </div>
+            <p className="text-[11px] text-rose-200/90">{analysisError}</p>
+          </div>
+        )}
+
+        {!analysisResult && !analyzing && !analysisError && (
           <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center">
             <Sparkles className="mb-2 h-6 w-6 text-slate-600" />
-            <p className="text-xs font-medium text-slate-300">No area selected yet</p>
+            <p className="text-xs font-medium text-slate-300">
+              {selectedBox ? 'Area selected — ready to analyze' : 'No area selected yet'}
+            </p>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-              Use the box selector above to highlight a congested zone. Gemini will combine OSM lane
-              geometry, LTA traffic metrics, and citizen reports to recommend flow improvements.
+              {selectedBox
+                ? 'Click Analyze Selected Area to extract the local road graph + 400m downstream buffer, run BPR2/CTM/Monte Carlo verification, and get Gemini recommendations.'
+                : 'Use the box selector above to highlight a congested zone on the map.'}
             </p>
           </div>
-        ) : (
+        )}
+
+        {analysisResult && (
           <div className="space-y-3">
-            <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-              <div className="text-[11px] font-medium text-slate-200">
-                Ready for Traffic Math + Gemini Analysis
+            {/* Compact Math Verdict Summary */}
+            <div className="rounded-lg border border-slate-800 bg-slate-900/80 p-3">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="truncate text-xs font-semibold text-slate-100">
+                  {analysisResult.math_report.focal_road_name}
+                </span>
+                <span
+                  className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    analysisResult.math_report.escalated
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-emerald-500/15 text-emerald-300'
+                  }`}
+                >
+                  {analysisResult.math_report.escalated ? (
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                  ) : (
+                    <CheckCircle2 className="h-2.5 w-2.5" />
+                  )}
+                  {formatActionLabel(analysisResult.math_report.recommended_action)}
+                </span>
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-                Once the math engine and Gemini endpoint are connected, clicking{' '}
-                <span className="text-slate-200">Analyze Selected Area</span> will populate:
-              </p>
-              <ul className="mt-2 space-y-1 text-[11px] text-slate-400">
-                <li>• BPR2 Volume-to-Capacity (V/C) &amp; CTM headroom</li>
-                <li>• Multi-hop spillover-verified lane redesigns</li>
-                <li>• Projected speed &amp; throughput gains (90% CI)</li>
-                <li>• Evidence from citizen photos &amp; videos inside the box</li>
-              </ul>
+
+              {rec && (
+                <div className="mt-2 grid grid-cols-3 gap-2 border-t border-slate-800 pt-2 text-center">
+                  <div>
+                    <div className="text-[10px] text-slate-500">Speed Gain</div>
+                    <div className="font-mono text-xs font-semibold text-emerald-400">
+                      {rec.focal_speed_gain_pct >= 0 ? '+' : ''}
+                      {rec.focal_speed_gain_pct.toFixed(1)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">Spillover Safe</div>
+                    <div className="font-mono text-xs font-semibold text-sky-300">
+                      {(rec.spillover_safe_prob * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] text-slate-500">p95 DS V/C</div>
+                    <div className="font-mono text-xs font-semibold text-slate-200">
+                      {rec.p95_max_downstream_vc.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Gemini Structured Markdown Text Output */}
+            <div className="rounded-lg border border-slate-800/90 bg-slate-900/50 p-3.5">
+              {renderSimpleMarkdown(analysisResult.advisory_markdown)}
             </div>
           </div>
         )}

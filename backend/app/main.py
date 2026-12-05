@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_gemini_api_key, get_lta_api_key
 from .db import get_connection
+from .routers.analyze import router as analyze_router
 from .routers.traffic import router as traffic_router
 
 app = FastAPI(
@@ -24,6 +25,7 @@ app.add_middleware(
 )
 
 app.include_router(traffic_router)
+app.include_router(analyze_router)
 
 
 @app.on_event("startup")

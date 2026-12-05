@@ -53,3 +53,40 @@ export interface TrafficGridResponse {
   snapshot: TrafficSnapshot | null;
   features: GeoJSON.Feature<GeoJSON.Point, TrafficGridCellProperties>[];
 }
+
+export interface CandidateEvaluation {
+  action: string;
+  target_edge_id: string | null;
+  description: string;
+  focal_vc_before: number;
+  focal_vc_after: number;
+  focal_speed_before_kmh: number;
+  focal_speed_after_kmh: number;
+  focal_speed_gain_pct: number;
+  throughput_gain_veh_hr: number;
+  delay_saved_veh_hr: number;
+  spillover_safe_prob: number;
+  p95_max_downstream_vc: number;
+  spillover_safe: boolean;
+  pass_fail_reason: string;
+}
+
+export interface BboxAnalysisResponse {
+  area_context: {
+    bbox: [number, number, number, number];
+    snapshot_captured_at_sgt: string;
+    segments_in_box: number;
+    segments_with_400m_buffer: number;
+  };
+  math_report: {
+    focal_edge_id: string;
+    focal_road_name: string;
+    recommended_action: string;
+    recommended_candidate: CandidateEvaluation | null;
+    escalated: boolean;
+    escalation_reason: string | null;
+    runtime_ms: number;
+  };
+  advisory_markdown: string;
+  model_used: string;
+}

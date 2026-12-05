@@ -5,16 +5,21 @@ import { RightPanel } from './components/RightPanel';
 import { TopBar } from './components/TopBar';
 import type {
   BasemapStyle,
+  BboxAnalysisResponse,
   BoundingBox,
   TrafficGridResponse,
   TrafficSnapshot,
 } from './types/map';
 
 export default function App() {
-  const [basemapStyle, setBasemapStyle] = useState<BasemapStyle>('OneMapNight');
+  const [basemapStyle, setBasemapStyle] = useState<BasemapStyle>('Dark');
   const [panelOpen, setPanelOpen] = useState(true);
   const [isSelectingBox, setIsSelectingBox] = useState(false);
   const [selectedBox, setSelectedBox] = useState<BoundingBox | null>(null);
+
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysisResult, setAnalysisResult] = useState<BboxAnalysisResponse | null>(null);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
 
   const [snapshots, setSnapshots] = useState<TrafficSnapshot[]>([]);
   const [gridData, setGridData] = useState<TrafficGridResponse | null>(null);
@@ -71,6 +76,37 @@ export default function App() {
   const handleBoxSelected = (box: BoundingBox) => {
     setSelectedBox(box);
     setIsSelectingBox(false);
+    setAnalysisResult(null);
+    setAnalysisError(null);
+  };
+
+  const handleAnalyzeBox = async () => {
+    if (!selectedBox) return;
+    setAnalyzing(true);
+    setAnalysisError(null);
+    try {
+      const res = await fetch('/api/analyze/bbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          min_lng: selectedBox.minLng,
+          min_lat: selectedBox.minLat,
+          max_lng: selectedBox.maxLng,
+          max_lat: selectedBox.maxLat,
+          snapshot_id: gridData?.snapshot?.snapshot_id ?? null,
+        }),
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({ detail: 'Analysis request failed' }));
+        throw new Error(errBody.detail || `HTTP ${res.status}`);
+      }
+      const data = (await res.json()) as BboxAnalysisResponse;
+      setAnalysisResult(data);
+    } catch (err) {
+      setAnalysisError((err as Error).message || 'Failed to analyze selected area');
+    } finally {
+      setAnalyzing(false);
+    }
   };
 
   return (
@@ -103,7 +139,13 @@ export default function App() {
             onClearBox={() => {
               setSelectedBox(null);
               setIsSelectingBox(false);
+              setAnalysisResult(null);
+              setAnalysisError(null);
             }}
+            onAnalyzeBox={handleAnalyzeBox}
+            analyzing={analyzing}
+            analysisResult={analysisResult}
+            analysisError={analysisError}
             snapshots={snapshots}
             activeSnapshot={gridData?.snapshot ?? null}
             onSelectSnapshot={(id) => loadGrid(id)}
