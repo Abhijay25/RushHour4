@@ -111,37 +111,43 @@ function bboxToGeoJSON(box: BoundingBox | null): GeoJSON.FeatureCollection {
 
 function ensureTrafficLayers(
   map: maplibregl.Map,
-  rasterUrl: string,
+  rasterUrl: string | null,
   roadsGeoJson: GeoJSON.FeatureCollection
 ) {
-  if (!map.getSource(CFD_RASTER_SOURCE_ID)) {
-    map.addSource(CFD_RASTER_SOURCE_ID, {
-      type: 'image',
-      url: rasterUrl,
-      coordinates: SG_RASTER_COORDINATES,
-    });
-  }
+  if (rasterUrl) {
+    if (!map.getSource(CFD_RASTER_SOURCE_ID)) {
+      map.addSource(CFD_RASTER_SOURCE_ID, {
+        type: 'image',
+        url: rasterUrl,
+        coordinates: SG_RASTER_COORDINATES,
+      });
+    }
 
-  if (!map.getLayer(CFD_RASTER_LAYER_ID)) {
-    map.addLayer({
-      id: CFD_RASTER_LAYER_ID,
-      type: 'raster',
-      source: CFD_RASTER_SOURCE_ID,
-      paint: {
-        'raster-resampling': 'linear',
-        'raster-opacity': [
-          'interpolate',
-          ['linear'],
-          ['zoom'],
-          10.5,
-          0.55,
-          13.0,
-          0.48,
-          13.8,
-          0.0,
-        ],
-      },
-    });
+    if (!map.getLayer(CFD_RASTER_LAYER_ID)) {
+      const beforeId = map.getLayer(ROADS_LINE_LAYER_ID) ? ROADS_LINE_LAYER_ID : undefined;
+      map.addLayer(
+        {
+          id: CFD_RASTER_LAYER_ID,
+          type: 'raster',
+          source: CFD_RASTER_SOURCE_ID,
+          paint: {
+            'raster-resampling': 'linear',
+            'raster-opacity': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              10.5,
+              0.55,
+              13.0,
+              0.48,
+              13.8,
+              0.0,
+            ],
+          },
+        },
+        beforeId
+      );
+    }
   }
 
   if (!map.getSource(ROADS_SOURCE_ID)) {
@@ -339,23 +345,25 @@ export function MapCanvas({
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
+  const styleReadyRef = useRef<boolean>(false);
   const popupRef = useRef<maplibregl.Popup | null>(null);
   const currentStyleRef = useRef<BasemapStyle>(basemapStyle);
 
   const rasterCacheRef = useRef<Map<string, string>>(new Map());
-  const rasterUrl = useMemo(() => {
-    const snapId = gridData?.snapshot?.snapshot_id;
+  const rasterUrl = useMemo<string | null>(() => {
+    if (!gridData || gridData.features.length === 0) return null;
+    const snapId = gridData.snapshot?.snapshot_id;
     if (snapId) {
       const cached = rasterCacheRef.current.get(snapId);
       if (cached) return cached;
     }
     const rendered = renderCfdAveragedRaster(gridData);
-    if (snapId && gridData && gridData.features.length > 0) {
+    if (snapId) {
       rasterCacheRef.current.set(snapId, rendered);
     }
     return rendered;
   }, [gridData]);
-  const rasterUrlRef = useRef<string>(rasterUrl);
+  const rasterUrlRef = useRef<string | null>(rasterUrl);
   rasterUrlRef.current = rasterUrl;
 
   const roadsGeoJsonRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
@@ -483,6 +491,7 @@ export function MapCanvas({
     popupRef.current = popup;
 
     map.on('style.load', () => {
+      styleReadyRef.current = true;
       ensureTrafficLayers(map, rasterUrlRef.current, roadsGeoJsonRef.current);
       ensureReportsLayers(map, reportsRef.current);
       ensureSelectionLayers(map, selectedBoxRef.current);
@@ -599,6 +608,7 @@ export function MapCanvas({
     mapRef.current = map;
 
     return () => {
+      styleReadyRef.current = false;
       if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current);
       fetchAbortRef.current?.abort();
       popup.remove();
@@ -611,21 +621,35 @@ export function MapCanvas({
     const map = mapRef.current;
     if (!map || currentStyleRef.current === basemapStyle) return;
     currentStyleRef.current = basemapStyle;
+    styleReadyRef.current = false;
     map.setStyle(buildBasemapStyle(basemapStyle));
   }, [basemapStyle]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
-    ensureTrafficLayers(map, rasterUrl, roadsGeoJsonRef.current);
-    const imgSource = map.getSource(CFD_RASTER_SOURCE_ID) as maplibregl.ImageSource | undefined;
-    imgSource?.updateImage({ url: rasterUrl, coordinates: SG_RASTER_COORDINATES });
-    fetchViewportRoads(map);
+    if (!map || !styleReadyRef.current) return;
+    try {
+      const existed = Boolean(map.getSource(CFD_RASTER_SOURCE_ID));
+      ensureTrafficLayers(map, rasterUrl, roadsGeoJsonRef.current);
+      if (existed && rasterUrl) {
+        const imgSource = map.getSource(CFD_RASTER_SOURCE_ID) as
+          | maplibregl.ImageSource
+          | undefined;
+        imgSource?.updateImage({ url: rasterUrl, coordinates: SG_RASTER_COORDINATES });
+      }
+      // Keep pins & selection box cleanly on top of the raster layer
+      ensureReportsLayers(map, reportsRef.current);
+      ensureSelectionLayers(map, selectedBoxRef.current);
+      ensureSuggestionPinLayers(map, focalPointRef.current);
+      fetchViewportRoads(map);
+    } catch (err) {
+      console.warn('Heatmap raster update deferred:', err);
+    }
   }, [rasterUrl, activeSnapshotId, fetchViewportRoads]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleReadyRef.current) return;
     ensureReportsLayers(map, reports);
     const source = map.getSource(REPORTS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     source?.setData(reportsToGeoJSON(reports));
@@ -633,7 +657,7 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleReadyRef.current) return;
     ensureSuggestionPinLayers(map, focalPoint);
     const source = map.getSource(SUGGESTION_PIN_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     source?.setData(focalPinToGeoJSON(focalPoint));
@@ -642,7 +666,7 @@ export function MapCanvas({
   useEffect(() => {
     const map = mapRef.current;
     syncBoxScreenRect(map, selectedBox);
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map || !styleReadyRef.current) return;
     ensureSelectionLayers(map, selectedBox);
     const source = map.getSource(BBOX_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
     source?.setData(bboxToGeoJSON(selectedBox));
