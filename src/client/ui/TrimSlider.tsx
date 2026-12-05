@@ -1,0 +1,90 @@
+import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { LIMITS } from "../../shared/validation";
+import { clock, moveHandle, spokenTime, type Handle, type Trim } from "./trim";
+
+type Props = {
+  durationSec: number;
+  trim: Trim;
+  tooLong: boolean;
+  onChange: (trim: Trim) => void;
+};
+
+const KEY_STEP: Record<string, number> = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 };
+
+export function TrimSlider({ durationSec, trim, tooLong, onChange }: Props) {
+  const track = useRef<HTMLDivElement>(null);
+  const dragging = useRef<Handle | null>(null);
+  const pct = (sec: number) => `${(sec / durationSec) * 100}%`;
+
+  const onKeyDown = (handle: Handle) => (e: KeyboardEvent) => {
+    const step = KEY_STEP[e.key];
+    if (!step) return;
+    e.preventDefault();
+    const from = handle === "start" ? trim.startSec : trim.endSec;
+    onChange(moveHandle(trim, handle, from + step * (e.shiftKey ? 10 : 1), durationSec));
+  };
+
+  const secAt = (clientX: number) => {
+    const box = track.current?.getBoundingClientRect();
+    if (!box || box.width === 0) return 0;
+    return ((clientX - box.left) / box.width) * durationSec;
+  };
+
+  const onPointerDown = (handle: Handle) => (e: PointerEvent<HTMLButtonElement>) => {
+    dragging.current = handle;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e: PointerEvent) => {
+    if (dragging.current) onChange(moveHandle(trim, dragging.current, secAt(e.clientX), durationSec));
+  };
+  const onPointerUp = () => {
+    dragging.current = null;
+  };
+
+  const handle = (which: Handle, label: string, sec: number, min: number, max: number) => (
+    <button
+      type="button"
+      className="handle"
+      style={{ left: pct(sec) }}
+      role="slider"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={sec}
+      aria-valuetext={spokenTime(sec)}
+      onKeyDown={onKeyDown(which)}
+      onPointerDown={onPointerDown(which)}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+    />
+  );
+
+  const { startSec, endSec } = trim;
+  return (
+    <div className="field">
+      <div className="trimhead">
+        <span className="label" id="trim-l">
+          Keep the part with the jam
+        </span>
+        <b>
+          {clock(startSec)} to {clock(endSec)} ({clock(endSec - startSec)})
+        </b>
+      </div>
+      <div className="trim" role="group" aria-labelledby="trim-l" ref={track}>
+        <div className="out" style={{ left: 0, width: pct(startSec) }} />
+        <div className="out" style={{ right: 0, width: `calc(100% - ${pct(endSec)})` } as CSSProperties} />
+        <div className={tooLong ? "keep bad" : "keep"} style={{ left: pct(startSec), width: pct(endSec - startSec) }} />
+        {handle("start", "Start", startSec, 0, endSec - LIMITS.minSec)}
+        {handle("end", "End", endSec, startSec + LIMITS.minSec, durationSec)}
+      </div>
+      <div className="ticks">
+        <span>0:00</span>
+        <span>{clock(durationSec)}</span>
+      </div>
+      <div className={tooLong ? "hint err" : "hint"}>
+        {tooLong ? "Keep up to 10 minutes. Drag the slider to the worst part." : "Keep 30 seconds to 10 minutes."}
+      </div>
+    </div>
+  );
+}
