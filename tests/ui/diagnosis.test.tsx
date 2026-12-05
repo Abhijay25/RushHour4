@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App";
 import { DiagnosisScreen, isDiagnosis } from "../../src/client/ui/DiagnosisScreen";
@@ -156,9 +156,7 @@ describe("diagnosis screen", () => {
     expect(screen.getByText("Vehicles in 3 minutes")).toBeTruthy();
     const flow = screen.getByRole("group", { name: /Commonwealth Ave West eastbound/ });
     expect(flow.textContent).toContain("133");
-    expect(screen.getByLabelText("Left 12")).toBeTruthy();
-    expect(screen.getByLabelText("Straight 80")).toBeTruthy();
-    expect(screen.getByLabelText("Right 41")).toBeTruthy();
+    expect(screen.getByText("Left 12, straight 80, right 41")).toBeTruthy();
     expect(screen.getByText("Full cycle").previousSibling?.textContent).toBe("120 s");
     expect(screen.queryByText(/isn't sure/)).toBeNull();
   });
@@ -219,5 +217,20 @@ describe("diagnosis screen", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     click("Check another video");
     expect(onStartOver).toHaveBeenCalled();
+  });
+});
+
+describe("vehicle counts for screen readers", () => {
+  it("say every turn with its count, zeros included, and hide the coloured bars", async () => {
+    const calls = pendingFetch();
+    renderScreen();
+    await calls[0].reply(200, {
+      ...diagnosis,
+      turnCounts: [{ approach: "From the left of the frame", left: 0, straight: 31, right: 7, perMinutes: 0.5 }],
+    });
+    expect(screen.getByText("Vehicles in 30 seconds")).toBeTruthy();
+    const flow = screen.getByRole("group", { name: "From the left of the frame" });
+    expect(within(flow).getByText("Left 0, straight 31, right 7")).toBeTruthy();
+    expect(flow.querySelector(".bars")?.getAttribute("aria-hidden")).toBe("true");
   });
 });

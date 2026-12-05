@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LIMITS } from "../../shared/validation";
 import type { VoiceNote } from "../device/voiceRecorder";
 import { MAX_RETRIES, type Action, type UploadState } from "../uploadState";
-import { clock, megabytes } from "./trim";
+import { clock, megabytes, transferred } from "./trim";
 import { PlaceField } from "./PlaceField";
 import { TrimSlider } from "./TrimSlider";
 import { VoiceRow } from "./VoiceRow";
@@ -302,7 +302,7 @@ export function UploadingScreen({ s, poster, onCancel }: { s: Of<"uploading">; p
             <div className={s.retrying ? "fill paused" : "fill"} style={{ width: `${pct}%` }} />
           </div>
           <div className="nums">
-            <span>{total > 0 ? `${Math.round(done / 1024 ** 2)} of ${megabytes(total)}` : ""}</span>
+            <span>{total > 0 ? transferred(done, total) : ""}</span>
             <span>{left}</span>
           </div>
         </div>

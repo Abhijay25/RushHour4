@@ -51,7 +51,7 @@ button,input,textarea{font:inherit;color:inherit}
 /* ===== app ===== */
 .app{max-width:480px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;background:var(--bg)}
 .hidden{display:none!important}
-.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 
 /* screen shell: header, scrolling body, bar */
 .screen{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
@@ -218,6 +218,7 @@ button.moment{cursor:pointer}
 .moment .ts{flex:none;display:flex;align-items:center;gap:6px;height:40px;padding:0 12px;border-radius:var(--radius-pill);background:var(--accent);color:var(--on-accent);font-weight:700;font-variant-numeric:tabular-nums}
 .moment span:last-child{font-size:var(--fs-sm);line-height:1.35}
 .flows{display:flex;flex-direction:column;gap:var(--sp-3)}
+.flow{position:relative}
 .flow .row1{display:flex;justify-content:space-between;gap:var(--sp-3);font-size:var(--fs-sm);margin-bottom:6px}
 .flow .row1 span{font-variant-numeric:tabular-nums;white-space:nowrap}
 .flow .bars{display:flex;height:28px;border-radius:6px;overflow:hidden;font-size:var(--fs-xs);font-weight:700}

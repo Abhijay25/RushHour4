@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, keptLength, megabytes, moveHandle, spokenTime } from "../../src/client/ui/trim";
+import { clock, keptLength, megabytes, moveHandle, spokenTime, transferred } from "../../src/client/ui/trim";
 
 describe("moveHandle", () => {
   const trim = { startSec: 30, endSec: 210 };
@@ -49,5 +49,13 @@ describe("size and length labels", () => {
     expect(keptLength(180)).toBe("3 min");
     expect(keptLength(169)).toBe("2 min 49 s");
     expect(keptLength(45)).toBe("45 s");
+  });
+});
+
+describe("transferred", () => {
+  it("uses the total's precision for both amounts and never shows more than the total", () => {
+    expect(transferred(0.99 * 9.94 * 1024 ** 2, 9.94 * 1024 ** 2)).toBe("9.8 of 9.9 MB");
+    expect(transferred(0.62 * 180 * 1024 ** 2, 180 * 1024 ** 2)).toBe("111 of 180 MB");
+    expect(transferred(180 * 1024 ** 2, 180 * 1024 ** 2)).toBe("180 of 180 MB");
   });
 });

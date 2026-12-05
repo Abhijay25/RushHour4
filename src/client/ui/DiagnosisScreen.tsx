@@ -331,13 +331,14 @@ function Counts({ rows }: { rows: TurnCount[] }) {
                 <b>{r.approach}</b>
                 <span>{same ? total : `${total} in ${minutes(r.perMinutes)} min`}</span>
               </div>
-              <div className="bars">
+              <div className="bars" aria-hidden="true">
                 {TURNS.filter((t) => r[t.key] > 0).map((t) => (
-                  <span key={t.key} className={t.cls} style={{ flex: r[t.key] }} aria-label={`${t.label} ${r[t.key]}`}>
+                  <span key={t.key} className={t.cls} style={{ flex: r[t.key] }}>
                     {r[t.key]}
                   </span>
                 ))}
               </div>
+              <p className="sr">{`Left ${r.left}, straight ${r.straight}, right ${r.right}`}</p>
             </div>
           );
         })}

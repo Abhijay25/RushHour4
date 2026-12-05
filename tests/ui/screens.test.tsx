@@ -91,3 +91,11 @@ describe("one screen per state", () => {
     expect(screen.getByRole("alert").textContent).toBe("Too short to see the jam. Film at least 30 seconds.");
   });
 });
+
+describe("upload progress", () => {
+  it("a small clip near the end shows both amounts with one decimal", () => {
+    const small = { ...video, sizeBytes: 9.94 * 1024 ** 2 };
+    render(<App initial={{ status: "uploading", percent: 99, retrying: false, failures: 0, ...draft, video: small }} />);
+    expect(screen.getByText("9.8 of 9.9 MB")).toBeTruthy();
+  });
+});
