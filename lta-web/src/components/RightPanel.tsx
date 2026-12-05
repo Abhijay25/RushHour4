@@ -72,68 +72,135 @@ function formatActionLabel(action: string): string {
   return action.replace(/_/g, ' ');
 }
 
-function renderSimpleMarkdown(md: string) {
-  const lines = md.split('\n');
-  return lines.map((line, idx) => {
-    const trimmed = line.trim();
-    if (!trimmed) return <div key={idx} className="h-2" />;
-    if (trimmed.startsWith('### ')) {
+function renderInlineMarkdown(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, pIdx) => {
+    if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <h3
-          key={idx}
-          className="mt-3 mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-200 first:mt-0"
+        <strong key={pIdx} className="font-semibold text-slate-100">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`')) {
+      return (
+        <code
+          key={pIdx}
+          className="rounded border border-slate-700/70 bg-slate-800/90 px-1.5 py-0.5 font-mono text-[11px] text-sky-200"
         >
-          {trimmed.slice(4)}
-        </h3>
+          {part.slice(1, -1)}
+        </code>
       );
     }
-    if (trimmed.startsWith('## ')) {
-      return (
-        <h3 key={idx} className="mt-3 mb-1 text-xs font-semibold text-slate-100 first:mt-0">
-          {trimmed.slice(3)}
-        </h3>
-      );
-    }
-
-    const isBullet = trimmed.startsWith('- ') || trimmed.startsWith('* ');
-    const content = isBullet ? trimmed.slice(2) : trimmed;
-
-    const parts = content.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, pIdx) => {
-      if (part.startsWith('**') && part.endsWith('**')) {
-        return (
-          <strong key={pIdx} className="font-semibold text-slate-100">
-            {part.slice(2, -2)}
-          </strong>
-        );
-      }
-      if (part.startsWith('`') && part.endsWith('`')) {
-        return (
-          <code
-            key={pIdx}
-            className="rounded bg-slate-800 px-1 py-0.5 font-mono text-[11px] text-sky-200"
-          >
-            {part.slice(1, -1)}
-          </code>
-        );
-      }
-      return part;
-    });
-
-    if (isBullet) {
-      return (
-        <div key={idx} className="flex gap-2 text-xs leading-relaxed text-slate-300">
-          <span className="text-slate-400">•</span>
-          <span>{parts}</span>
-        </div>
-      );
-    }
-
-    return (
-      <p key={idx} className="text-xs leading-relaxed text-slate-300">
-        {parts}
-      </p>
-    );
+    return part;
   });
+}
+
+function renderAdvisoryMarkdown(md: string) {
+  type Section = {
+    number: string | null;
+    title: string | null;
+    lines: string[];
+  };
+
+  const sections: Section[] = [];
+  let current: Section = { number: null, title: null, lines: [] };
+
+  for (const rawLine of md.split('\n')) {
+    const trimmed = rawLine.trim();
+    if (trimmed.startsWith('### ') || trimmed.startsWith('## ')) {
+      if (current.title !== null || current.lines.length > 0) {
+        sections.push(current);
+      }
+      const headingText = trimmed.replace(/^#{2,3}\s+/, '').trim();
+      const numMatch = headingText.match(/^(\d+)\.\s*(.+)$/);
+      current = {
+        number: numMatch ? numMatch[1] : null,
+        title: numMatch ? numMatch[2] : headingText,
+        lines: [],
+      };
+    } else {
+      current.lines.push(rawLine);
+    }
+  }
+  if (current.title !== null || current.lines.length > 0) {
+    sections.push(current);
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {sections.map((sec, sIdx) => {
+        const nonEmptyLines = sec.lines.filter((l) => l.trim().length > 0);
+        return (
+          <section
+            key={sIdx}
+            className="rounded-lg border border-slate-800/90 bg-slate-900/70 p-3.5"
+          >
+            {sec.title && (
+              <div className="mb-2.5 flex items-center gap-2 border-b border-slate-800/80 pb-2">
+                {sec.number && (
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-500/15 font-mono text-[11px] font-semibold text-sky-300">
+                    {sec.number}
+                  </span>
+                )}
+                <h3 className="text-xs font-semibold tracking-tight text-slate-100">
+                  {sec.title}
+                </h3>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              {nonEmptyLines.map((rawLine, lIdx) => {
+                const indent = rawLine.length - rawLine.trimStart().length;
+                const trimmed = rawLine.trim();
+
+                const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
+                const orderedMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+
+                if (bulletMatch) {
+                  const isSub = indent >= 2;
+                  return (
+                    <div
+                      key={lIdx}
+                      className={`flex items-start gap-2 text-[12px] leading-[1.6] text-slate-300 ${
+                        isSub ? 'pl-4 text-slate-400' : ''
+                      }`}
+                    >
+                      <span
+                        className={`mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full ${
+                          isSub ? 'bg-slate-500' : 'bg-sky-400/80'
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
+                    </div>
+                  );
+                }
+
+                if (orderedMatch) {
+                  return (
+                    <div
+                      key={lIdx}
+                      className="flex items-start gap-2 text-[12px] leading-[1.6] text-slate-300"
+                    >
+                      <span className="mt-0.5 shrink-0 font-mono text-[11px] font-semibold text-sky-400">
+                        {orderedMatch[1]}.
+                      </span>
+                      <span className="min-w-0 flex-1">{renderInlineMarkdown(orderedMatch[2])}</span>
+                    </div>
+                  );
+                }
+
+                return (
+                  <p key={lIdx} className="text-[12px] leading-[1.6] text-slate-300">
+                    {renderInlineMarkdown(trimmed)}
+                  </p>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
 }
 
 export function RightPanel({
@@ -497,9 +564,7 @@ export function RightPanel({
             </div>
 
             {resultTab === 'advisory' ? (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3.5">
-                {renderSimpleMarkdown(analysisResult.advisory_markdown)}
-              </div>
+              renderAdvisoryMarkdown(analysisResult.advisory_markdown)
             ) : simResult && simResult.results.length > 0 ? (
               <div className="space-y-2">
                 {simResult.results.slice(0, 5).map((item, idx) => {

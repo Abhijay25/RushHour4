@@ -48,6 +48,7 @@ _inflight_osm_tiles: set[tuple[int, int]] = set()
 
 # In-memory caches so scrubbing & panning across 1.4M+ DuckDB rows is instantaneous (<10ms)
 _grid_cache: dict[str, dict[str, Any]] = {}
+_grid_bytes_cache: dict[str, bytes] = {}
 _viewport_cache: dict[tuple[str, int, int, int, int], dict[str, Any]] = {}
 
 
@@ -584,6 +585,28 @@ def get_heatmap_geojson(
         "snapshot": snapshot_meta,
         "features": features,
     }
+
+
+def get_averaged_grid_json_bytes(snapshot_id: str | None = None, grid_scale: float = 550.0) -> bytes:
+    """
+    Returns pre-serialized UTF-8 JSON bytes for the averaged spatial grid,
+    avoiding FastAPI's per-request recursive dict serialization overhead.
+    """
+    cache_key = snapshot_id or "__latest__"
+    if snapshot_id and snapshot_id in _grid_bytes_cache:
+        return _grid_bytes_cache[snapshot_id]
+
+    data = get_averaged_grid_geojson(snapshot_id=snapshot_id, grid_scale=grid_scale)
+    resolved_id = (data.get("snapshot") or {}).get("snapshot_id")
+    if resolved_id and resolved_id in _grid_bytes_cache:
+        return _grid_bytes_cache[resolved_id]
+
+    raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
+    if resolved_id:
+        if len(_grid_bytes_cache) > 24:
+            _grid_bytes_cache.pop(next(iter(_grid_bytes_cache)))
+        _grid_bytes_cache[resolved_id] = raw
+    return raw
 
 
 def get_averaged_grid_geojson(snapshot_id: str | None = None, grid_scale: float = 550.0) -> dict[str, Any]:

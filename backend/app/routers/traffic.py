@@ -1,9 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from ..services.traffic import (
     fetch_and_store_live_snapshot,
     fetch_osm_roads_in_bbox,
-    get_averaged_grid_geojson,
+    get_averaged_grid_json_bytes,
     get_heatmap_geojson,
     get_viewport_snapped_roads_geojson,
     list_snapshots,
@@ -67,8 +67,13 @@ async def get_heatmap(
 @router.get("/grid")
 async def get_averaged_grid(
     snapshot_id: str | None = Query(default=None),
-) -> dict:
-    return get_averaged_grid_geojson(snapshot_id=snapshot_id)
+) -> Response:
+    raw = get_averaged_grid_json_bytes(snapshot_id=snapshot_id)
+    return Response(
+        content=raw,
+        media_type="application/json",
+        headers={"Cache-Control": "public, max-age=300"} if snapshot_id else {"Cache-Control": "no-cache"},
+    )
 
 
 @router.get("/roads/viewport")

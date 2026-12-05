@@ -33,12 +33,28 @@ export default function App() {
   const [selectedSnapshotId, setSelectedSnapshotId] = useState<string | null>(null);
   const [gridData, setGridData] = useState<TrafficGridResponse | null>(null);
   const [reports, setReports] = useState<CommuterReport[]>(DEMO_COMMUTER_REPORTS);
-  const [loadingHeatmap, setLoadingHeatmap] = useState(true);
+  const [loadingHeatmap, setLoadingHeatmap] = useState(false);
   const [refreshingLive, setRefreshingLive] = useState(false);
 
   const gridCacheRef = useRef<Map<string, TrafficGridResponse>>(new Map());
   const gridAbortRef = useRef<AbortController | null>(null);
   const scrubTimerRef = useRef<number | null>(null);
+  const loadingPillTimerRef = useRef<number | null>(null);
+
+  const startLoadingPill = useCallback(() => {
+    if (loadingPillTimerRef.current) window.clearTimeout(loadingPillTimerRef.current);
+    loadingPillTimerRef.current = window.setTimeout(() => {
+      setLoadingHeatmap(true);
+    }, 200);
+  }, []);
+
+  const stopLoadingPill = useCallback(() => {
+    if (loadingPillTimerRef.current) {
+      window.clearTimeout(loadingPillTimerRef.current);
+      loadingPillTimerRef.current = null;
+    }
+    setLoadingHeatmap(false);
+  }, []);
 
   const loadReports = useCallback(async () => {
     try {
@@ -68,53 +84,55 @@ export default function App() {
     }
   }, []);
 
-  const loadGrid = useCallback(async (snapshotId?: string) => {
-    if (snapshotId) {
-      setSelectedSnapshotId(snapshotId);
-      const cached = gridCacheRef.current.get(snapshotId);
-      if (cached) {
-        setGridData(cached);
-        setLoadingHeatmap(false);
-        return;
+  const loadGrid = useCallback(
+    async (snapshotId?: string) => {
+      if (snapshotId) {
+        setSelectedSnapshotId(snapshotId);
+        const cached = gridCacheRef.current.get(snapshotId);
+        if (cached) {
+          setGridData(cached);
+          stopLoadingPill();
+          return;
+        }
       }
-    }
 
-    if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
+      if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
 
-    const runFetch = async () => {
-      gridAbortRef.current?.abort();
-      const controller = new AbortController();
-      gridAbortRef.current = controller;
-      setLoadingHeatmap(true);
-      try {
-        const q = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
-        const res = await fetch(`/api/traffic/grid${q}`, { signal: controller.signal });
-        if (res.ok) {
-          const data = (await res.json()) as TrafficGridResponse;
-          if (data.snapshot?.snapshot_id) {
-            gridCacheRef.current.set(data.snapshot.snapshot_id, data);
-            setSelectedSnapshotId(data.snapshot.snapshot_id);
+      const runFetch = async () => {
+        gridAbortRef.current?.abort();
+        const controller = new AbortController();
+        gridAbortRef.current = controller;
+        startLoadingPill();
+        try {
+          const q = snapshotId ? `?snapshot_id=${encodeURIComponent(snapshotId)}` : '';
+          const res = await fetch(`/api/traffic/grid${q}`, { signal: controller.signal });
+          if (res.ok) {
+            const data = (await res.json()) as TrafficGridResponse;
+            if (data.snapshot?.snapshot_id) {
+              gridCacheRef.current.set(data.snapshot.snapshot_id, data);
+              setSelectedSnapshotId(data.snapshot.snapshot_id);
+            }
+            setGridData(data);
           }
-          setGridData(data);
+        } catch (err) {
+          if ((err as Error).name !== 'AbortError') {
+            console.error(err);
+          }
+        } finally {
+          if (gridAbortRef.current === controller) {
+            stopLoadingPill();
+          }
         }
-      } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          console.error(err);
-        }
-      } finally {
-        if (gridAbortRef.current === controller) {
-          setLoadingHeatmap(false);
-        }
-      }
-    };
+      };
 
-    if (snapshotId) {
-      // Debounce rapid timeline scrubbing so we don't fire overlapping requests
-      scrubTimerRef.current = window.setTimeout(runFetch, 140);
-    } else {
-      await runFetch();
-    }
-  }, []);
+      if (snapshotId) {
+        scrubTimerRef.current = window.setTimeout(runFetch, 50);
+      } else {
+        await runFetch();
+      }
+    },
+    [startLoadingPill, stopLoadingPill]
+  );
 
   useEffect(() => {
     (async () => {
@@ -124,9 +142,38 @@ export default function App() {
     })();
     return () => {
       if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
+      if (loadingPillTimerRef.current) window.clearTimeout(loadingPillTimerRef.current);
       gridAbortRef.current?.abort();
     };
   }, [loadGrid, loadSnapshots, loadReports]);
+
+  // Silently pre-warm timeline snapshots in the background so scrubbing is 0ms instant
+  useEffect(() => {
+    if (snapshots.length <= 1) return;
+    let cancelled = false;
+    const prewarm = async () => {
+      for (const s of snapshots) {
+        if (cancelled) return;
+        if (gridCacheRef.current.has(s.snapshot_id)) continue;
+        try {
+          const res = await fetch(
+            `/api/traffic/grid?snapshot_id=${encodeURIComponent(s.snapshot_id)}`
+          );
+          if (res.ok && !cancelled) {
+            const data = (await res.json()) as TrafficGridResponse;
+            gridCacheRef.current.set(s.snapshot_id, data);
+          }
+        } catch {
+          // ignore background pre-warm errors
+        }
+      }
+    };
+    const timer = window.setTimeout(prewarm, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [snapshots]);
 
   const handleRefreshLive = async () => {
     setRefreshingLive(true);
