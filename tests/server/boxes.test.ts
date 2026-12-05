@@ -193,7 +193,7 @@ describe("POST /api/boxes", () => {
     expect(bc.properties).toEqual({ linkId: "bc", name: null, vc: 0.96, speedKmh: 20, lanes: 1 });
   });
 
-  it("lists jammed links (v/c at least 0.9) worst first, with where the worst 3 go", async () => {
+  it("lists jammed links (v/c at least 0.9) worst first, with where each goes", async () => {
     const { app, boxes } = setup();
     const body = await createBox(app);
     expect(body.jams.map((j: { linkId: string }) => j.linkId)).toEqual(["bc", "ab", "bd"]);
@@ -206,18 +206,45 @@ describe("POST /api/boxes", () => {
     expect(boxes.selectLink).toHaveBeenCalledTimes(3);
   });
 
-  it("only looks up where traffic goes for the worst 3 jams", async () => {
-    const { app, boxes } = setup({
-      assign: vi.fn((net: Network) => {
-        const r = fakeAssign(net);
-        for (const id of Object.keys(r.linkVc)) r.linkVc[id] = 2;
-        return r;
-      }),
-    });
+  const allJammed = () => vi.fn((net: Network) => {
+    const r = fakeAssign(net);
+    for (const id of Object.keys(r.linkVc)) r.linkVc[id] = 2;
+    return r;
+  });
+
+  it("lists every jam with where its traffic goes, up to 5", async () => {
+    const { app, boxes } = setup({ assign: allJammed() });
     const body = await createBox(app);
     expect(body.jams).toHaveLength(4);
-    expect(body.jams[3].goesTo).toEqual([]);
-    expect(boxes.selectLink).toHaveBeenCalledTimes(3);
+    for (const j of body.jams) expect(j.goesTo.length, j.linkId).toBeGreaterThan(0);
+    expect(boxes.selectLink).toHaveBeenCalledTimes(4);
+  });
+
+  it("leaves out a jam no trip pair uses", async () => {
+    const { app } = setup({
+      assign: allJammed(),
+      selectLink: vi.fn((_net, _demand, _result, linkId: string) => (linkId === "bd" ? [] : [{ from: "A", to: "D", vph: 100, share: 1 }])),
+    });
+    const body = await createBox(app);
+    expect(body.jams.map((j: { linkId: string }) => j.linkId).sort()).toEqual(["ab", "bc", "cd"]);
+  });
+
+  it("shows a road split into several links once, by name and fullness", async () => {
+    const net = network();
+    net.links.find((l) => l.id === "cd")!.name = "Clementi Ave 3";
+    const { app } = setup({ assign: allJammed(), loadBoxNetwork: vi.fn(async () => net) });
+    const body = await createBox(app);
+    expect(body.jams.filter((j: { name: string | null }) => j.name === "Clementi Ave 3")).toHaveLength(1);
+    expect(body.jams.filter((j: { name: string | null }) => j.name === null)).toHaveLength(1);
+  });
+
+  it("names an unnamed road from its type in the jams and on the map", async () => {
+    const net = network();
+    net.links.find((l) => l.id === "bc")!.roadType = "residential";
+    const { app } = setup({ loadBoxNetwork: vi.fn(async () => net) });
+    const body = await createBox(app);
+    expect(body.jams[0]).toMatchObject({ linkId: "bc", name: "Unnamed residential road" });
+    expect(body.roads.features[1].properties.name).toBe("Unnamed residential road");
   });
 
   it("defaults the hour to the current Singapore hour and passes speeds, uploads and hour on", async () => {
