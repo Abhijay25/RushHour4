@@ -4,7 +4,14 @@ import { join, resolve } from "node:path";
 import fastifyStatic from "@fastify/static";
 import { buildApp, type Deps } from "./app";
 import { loadConfig, type Config } from "./config";
-import { createFakeGemini, createFakeStorage, registerFakeCloud } from "./fakeCloud";
+import { assign } from "../sim/assign";
+import { applyChange, validateChange } from "../sim/changes";
+import { calibrate, estimateDemand, speedsFromSegments } from "../sim/demand";
+import { rank, score } from "../sim/scores";
+import { selectLink } from "../sim/whereItGoes";
+import { createFakeGemini, createFakeStorage, createFakeSuggester, registerFakeCloud } from "./fakeCloud";
+import { loadBoxNetwork } from "./overpass";
+import { createSuggester } from "./suggest";
 import { createGemini } from "./gemini";
 import { createStorage } from "./storage";
 
@@ -26,15 +33,27 @@ const deps: Deps = {
     ? createFakeGemini()
     : createGemini({ project: config.project, location: config.location, model: config.geminiModel }),
   sampleVideo: config.sampleVideo,
-  // TODO: register the box routes once the road network, demand and traffic model modules are on this branch.
-  // boxes: {
-  //   suggester: config.fakeCloud
-  //     ? createFakeSuggester()
-  //     : createSuggester({ project: config.project, location: config.location, model: config.geminiModel }),
-  //   loadBoxNetwork: (bbox) => loadBoxNetwork(bbox, { storage }),          // src/server/overpass.ts
-  //   speedsFromSegments, estimateDemand, calibrate,                         // src/sim/demand.ts
-  //   assign, validateChange, applyChange, score, rank, selectLink,        // src/sim/
-  // },
+};
+
+const storage = deps.storage;
+deps.boxes = {
+  suggester: config.fakeCloud
+    ? createFakeSuggester()
+    : createSuggester({ project: config.project, location: config.location, model: config.geminiModel }),
+  loadBoxNetwork: (bbox) => loadBoxNetwork(bbox, { fetch, storage }),
+  speedsFromSegments,
+  estimateDemand: (net, { hour, speeds }) => estimateDemand(net, { hour, speedsKmh: speeds ?? undefined }),
+  calibrate: (net, demand, speeds) => {
+    if (!speeds) return { demand, matchPct: 0 };
+    const { scale, matchPct } = calibrate(net, demand, speeds, assign);
+    return { demand: demand.map((r) => ({ ...r, vph: r.vph * scale })), matchPct };
+  },
+  assign,
+  validateChange,
+  applyChange,
+  score,
+  rank,
+  selectLink,
 };
 
 const app = buildApp(deps);
