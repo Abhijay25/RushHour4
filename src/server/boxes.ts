@@ -274,7 +274,8 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
       if (v.ok) changes.push({ id: `c${changes.length + 1}`, title: c.title, why: c.why, change: c.change as Change });
       else dropped.push({ title: c.title, reason: v.reason });
     }
-    for (const d of dropped) req.log.info({ boxId: box.id, dropped: d }, "dropped suggested change");
+    // Titles and reasons can echo resident notes, so only the count is logged.
+    if (dropped.length) req.log.info({ boxId: box.id, dropped: dropped.length }, "dropped suggested changes");
 
     // Each answer is its own set, so test-all can name the one on screen even after a newer /suggest.
     const suggestionId = randomUUID();

@@ -340,6 +340,32 @@ describe("POST /api/boxes/:id/suggest", () => {
     expect(body.dropped).toEqual([{ title: "Close a lane", reason: expect.stringContaining("lanes must be 1") }]);
   });
 
+  it("keeps resident text echoed in a rejected suggestion out of the logs", async () => {
+    const note = "Mrs Tan at block 312 says it floods";
+    const { app } = setup({
+      suggester: {
+        suggest: vi.fn(async (): Promise<RawSuggestion> => ({
+          diagnosis: "d",
+          changes: [{ title: `Help ${note}`, why: "w", change: { type: "add_lane", link: note } }],
+          notTested: [],
+          dropped: [{ title: note, reason: "The suggestion had no title." }],
+        })),
+        refine: vi.fn(),
+      },
+    });
+    const lines: string[] = [];
+    const record = (...args: unknown[]) => void lines.push(JSON.stringify(args));
+    const logger = { info: record, error: record, warn: record, debug: record, trace: record, fatal: record };
+    app.addHook("onRequest", async (req) => {
+      req.log = { ...req.log, ...logger } as typeof req.log;
+    });
+    const { boxId } = await createBox(app);
+    const res = await app.inject({ method: "POST", url: `/api/boxes/${boxId}/suggest`, payload: {} });
+    expect(res.json().dropped).toHaveLength(2);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("\n")).not.toContain("Mrs Tan");
+  });
+
   it("with the FAKE_CLOUD suggester, gives 2 valid changes on the box's roads, 1 dropped and 1 not tested", async () => {
     const { app } = setup({ suggester: createFakeSuggester() });
     const { boxId } = await createBox(app);
