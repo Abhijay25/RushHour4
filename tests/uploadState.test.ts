@@ -138,3 +138,45 @@ describe("cancel", () => {
     expect(reduce(make(), { type: "cancel" })).toEqual(initialState);
   });
 });
+
+describe("sample video", () => {
+  const sampleVideo = { fileName: "sample.mp4", mimeType: "video/mp4", sizeBytes: 0 };
+  const sample = () =>
+    reduce(initialState, { type: "selectSample", uploadId: "s1", durationSec: 252, video: sampleVideo });
+
+  it("lands on the selected screen with the sample loaded", () => {
+    expect(sample()).toMatchObject({
+      status: "selected",
+      uploadId: "s1",
+      video: sampleVideo,
+      durationSec: 252,
+      trim: { startSec: 0, endSec: 252 },
+      note: "",
+      place: "",
+    });
+  });
+
+  it("starting the upload goes straight to checking, keeping the trim and note", () => {
+    let s = reduce(sample(), { type: "setTrim", startSec: 30, endSec: 210 });
+    s = reduce(s, { type: "setNote", note: "right turn backs up" });
+    expect(reduce(s, { type: "startUpload" })).toMatchObject({
+      status: "checking",
+      uploadId: "s1",
+      trim: { startSec: 30, endSec: 210 },
+      note: "right turn backs up",
+    });
+  });
+
+  it("a picked file has no uploadId, so it still uploads", () => {
+    expect(reduce(selected(), { type: "startUpload" }).status).toBe("uploading");
+  });
+});
+
+describe("Gemini rejection detail", () => {
+  it("keeps every problem so each can be shown", () => {
+    const bad = { ...goodCheck, ok: false, problems: ["Not a junction. Point at the crossing.", "The camera moves a lot."] };
+    let s = reduce(uploading(), { type: "uploaded", uploadId: "u1" });
+    s = reduce(s, { type: "checked", check: bad });
+    expect(s).toMatchObject({ status: "rejected", check: bad });
+  });
+});

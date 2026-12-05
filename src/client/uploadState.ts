@@ -11,6 +11,8 @@ type Draft = {
   note: string;
   place: string;
   voice?: VoiceMeta;
+  /** Set when the video is already stored (the sample), so there is nothing to upload. */
+  uploadId?: string;
 };
 
 export type UploadState =
@@ -19,12 +21,12 @@ export type UploadState =
   | ({ status: "uploading"; percent: number; retrying: boolean; failures: number } & Draft)
   | ({ status: "checking"; uploadId: string } & Partial<Draft>)
   | ({ status: "ready"; uploadId: string; check?: VideoCheck } & Partial<Draft>)
-  | ({ status: "rejected"; reason: string; canOverride: boolean; uploadId?: string } & Partial<Draft>)
+  | ({ status: "rejected"; reason: string; canOverride: boolean; uploadId?: string; check?: VideoCheck } & Partial<Draft>)
   | ({ status: "error"; message: string; retryable: boolean; uploaded: boolean; uploadId?: string } & Partial<Draft>);
 
 export type Action =
   | { type: "select"; video: VideoMeta; durationSec: number }
-  | { type: "selectSample"; uploadId: string; durationSec: number }
+  | { type: "selectSample"; uploadId: string; durationSec: number; video: VideoMeta }
   | { type: "setTrim"; startSec: number; endSec: number }
   | { type: "setNote"; note: string }
   | { type: "setPlace"; place: string }
@@ -38,6 +40,8 @@ export type Action =
   | { type: "uploadAnyway" }
   | { type: "retry" }
   | { type: "cancel" };
+
+export type SelectedDraft = Extract<UploadState, { status: "selected" }>;
 
 export const initialState: UploadState = { status: "idle" };
 
@@ -69,10 +73,13 @@ export function reduce(s: UploadState, a: Action): UploadState {
       }
       if (a.type === "selectSample") {
         return {
-          status: "checking",
+          status: "selected",
           uploadId: a.uploadId,
+          video: a.video,
           durationSec: a.durationSec,
           trim: { startSec: 0, endSec: Math.min(a.durationSec, LIMITS.maxKeptSec) },
+          note: "",
+          place: "",
         };
       }
       if (s.status === "rejected" && a.type === "uploadAnyway" && s.canOverride && s.uploadId) {
@@ -100,6 +107,7 @@ export function reduce(s: UploadState, a: Action): UploadState {
           return { ...s, voice: a.voice };
         case "startUpload":
           if (s.trimError) return s;
+          if (s.uploadId) return { ...draftOf(s), status: "checking", uploadId: s.uploadId };
           return { ...s, status: "uploading", percent: 0, retrying: false, failures: 0 };
         default:
           return s;
@@ -140,6 +148,7 @@ export function reduce(s: UploadState, a: Action): UploadState {
             uploadId: s.uploadId,
             reason: a.check.problems[0] ?? "This clip may not show a junction clearly.",
             canOverride: true,
+            check: a.check,
           };
         case "checkFailed":
           return { ...draftOf(s), status: "error", message: a.message, retryable: true, uploaded: true, uploadId: s.uploadId };
