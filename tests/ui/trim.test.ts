@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clock, moveHandle, spokenTime } from "../../src/client/ui/trim";
+import { clock, keptLength, megabytes, moveHandle, spokenTime } from "../../src/client/ui/trim";
 
 describe("moveHandle", () => {
   const trim = { startSec: 30, endSec: 210 };
@@ -35,5 +35,19 @@ describe("time formats", () => {
     expect(spokenTime(210)).toBe("3 minutes 30 seconds");
     expect(spokenTime(30)).toBe("0 minutes 30 seconds");
     expect(spokenTime(61)).toBe("1 minute 1 second");
+  });
+});
+
+describe("size and length labels", () => {
+  it("shows one decimal place under 10 MB, so small clips don't read 0 MB", () => {
+    expect(megabytes(0.4 * 1024 ** 2)).toBe("0.4 MB");
+    expect(megabytes(9.94 * 1024 ** 2)).toBe("9.9 MB");
+    expect(megabytes(180 * 1024 ** 2)).toBe("180 MB");
+  });
+
+  it("says the kept length in plain words", () => {
+    expect(keptLength(180)).toBe("3 min");
+    expect(keptLength(169)).toBe("2 min 49 s");
+    expect(keptLength(45)).toBe("45 s");
   });
 });

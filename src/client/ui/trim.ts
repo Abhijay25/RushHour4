@@ -31,7 +31,17 @@ export function spokenTime(sec: number): string {
   return `${m} ${m === 1 ? "minute" : "minutes"} ${r} ${r === 1 ? "second" : "seconds"}`;
 }
 
-/** Bytes -> "180 MB" */
+/** Bytes -> "180 MB", or "0.4 MB" under 10 MB */
 export function megabytes(bytes: number): string {
-  return `${Math.round(bytes / 1024 ** 2)} MB`;
+  const mb = bytes / 1024 ** 2;
+  return mb < 10 ? `${Math.floor(mb * 10) / 10} MB` : `${Math.round(mb)} MB`;
+}
+
+/** 180 -> "3 min", 169 -> "2 min 49 s", 45 -> "45 s" */
+export function keptLength(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  if (m === 0) return `${r} s`;
+  return r === 0 ? `${m} min` : `${m} min ${r} s`;
 }
