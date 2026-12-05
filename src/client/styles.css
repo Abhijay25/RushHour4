@@ -60,7 +60,7 @@ button,input,textarea{font:inherit;color:inherit}
 @media (min-width:600px){
   body{background:var(--bg-outer)}
   .app{margin-block:24px;height:min(900px, calc(100dvh - 48px));border:1px solid var(--border);border-radius:28px;box-shadow:0 30px 80px rgba(0,0,0,.18),0 8px 24px rgba(0,0,0,.08)}
-  .scrim{position:absolute}
+  .app .scrim{position:absolute}
 }
 .hidden{display:none!important}
 .sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
