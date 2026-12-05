@@ -95,6 +95,7 @@ export function DiagnosisScreen({ uploadId, videoSrc, poster, startSec, clip, on
       <Screen
         title="Why it jams"
         onCancel={onBack}
+        back
         bar={
           state.retryable ? (
             <>
@@ -116,8 +117,10 @@ export function DiagnosisScreen({ uploadId, videoSrc, poster, startSec, clip, on
           <div className="status stop" aria-hidden="true">
             &#10005;
           </div>
-          <p className="big">Something went wrong on our side.</p>
-          <p className="hint">We couldn't finish the diagnosis. Your clip is still uploaded.</p>
+          <div className="field">
+            <h2 className="h2">Something went wrong on our side.</h2>
+            <p className="lead">We couldn't finish the diagnosis. Your clip is still uploaded.</p>
+          </div>
         </div>
       </Screen>
     );
@@ -141,6 +144,7 @@ function Loading({ clip, poster, onBack, onStartOver }: {
     <Screen
       title="Why it jams"
       onCancel={onBack}
+      back
       bar={
         <button type="button" className="second" onClick={onStartOver}>
           Check another video
@@ -151,7 +155,7 @@ function Loading({ clip, poster, onBack, onStartOver }: {
         <ClipRow s={clip} poster={poster} />
         <div className="scan" aria-hidden="true" />
         <div aria-live="polite">
-          <p className="big">Gemini is watching the clip...</p>
+          <h2 className="h2">Gemini is watching the clip...</h2>
           <div className="hint">This can take up to a minute.</div>
           {slow && <div className="hint">Taking longer than usual.</div>}
         </div>
@@ -188,120 +192,165 @@ function Result({ d, videoSrc, poster, startSec, onBack, onStartOver }: {
     <Screen
       title="Why it jams"
       onCancel={onBack}
+      back
       bar={
         <button type="button" className="second" onClick={onStartOver}>
           Check another video
         </button>
       }
     >
-      <div className="scroll">
+      <div className="scroll diag">
         {videoSrc && (
-          <div className="preview">
-            <video
-              ref={player}
-              src={videoSrc}
-              poster={poster}
-              controls
-              playsInline
-              preload="metadata"
-              onLoadedMetadata={(e) => {
-                if (e.currentTarget.currentTime === 0) e.currentTarget.currentTime = startSec;
-              }}
-              onPause={() => setPlayingKey(null)}
-            />
+          <div className="stickyvid">
+            <div className="preview">
+              <video
+                ref={player}
+                src={videoSrc}
+                poster={poster}
+                controls
+                playsInline
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  if (e.currentTarget.currentTime === 0) e.currentTarget.currentTime = startSec;
+                }}
+                onPause={() => setPlayingKey(null)}
+              />
+            </div>
           </div>
         )}
 
-        <div className="field">
+        <div className="answer">
+          <div className="eyebrow">
+            <span>In short</span>
+            <span className={`pill ${d.confidence}`}>{CONFIDENCE[d.confidence]}</span>
+          </div>
           <p>{d.summary}</p>
-          <span className={`pill ${d.confidence}`}>{CONFIDENCE[d.confidence]}</span>
-          {d.confidence === "low" && (
-            <div className="card wait">Gemini isn't sure about this one. Watch the clips before acting on it.</div>
-          )}
         </div>
+        {d.confidence === "low" && (
+          <div className="card wait">Gemini isn't sure about this one. Watch the clips before acting on it.</div>
+        )}
 
         {d.causes.length === 0 ? (
           <div className="card">No clear cause found in this clip.</div>
         ) : (
-          d.causes.map((c, i) => (
-            <article key={i} className="card cause">
-              <h2>{c.title}</h2>
-              <p>{c.explanation}</p>
-              {c.evidence.length > 0 && (
-                <ul className="evidence">
-                  {c.evidence.map((e, j) => {
-                    const key = `${i}-${j}`;
-                    return (
-                      <li key={key}>
-                        {videoSrc ? (
-                          <button
-                            type="button"
-                            className={playingKey === key ? "chip on" : "chip"}
-                            aria-label={`Play from ${spokenTime(e.atSec)}`}
-                            onClick={() => playFrom(e.atSec, key)}
-                          >
-                            <span aria-hidden="true">&#9654; {clock(e.atSec)}</span>
-                          </button>
-                        ) : (
-                          <span className="chip">{clock(e.atSec)}</span>
-                        )}
-                        <span>{e.what}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </article>
-          ))
+          <>
+            <p className="sect">{d.causes.length === 1 ? "1 cause" : `${d.causes.length} causes`}</p>
+            {d.causes.map((c, i) => (
+              <article key={i} className="card cause">
+                <div className="n">
+                  <b aria-hidden="true">{i + 1}</b>
+                  <h3>{c.title}</h3>
+                </div>
+                <p className="hint">{c.explanation}</p>
+                {c.evidence.length > 0 && (
+                  <ul className="moments">
+                    {c.evidence.map((e, j) => {
+                      const key = `${i}-${j}`;
+                      const inner = (
+                        <>
+                          <span className="ts" aria-hidden="true">
+                            {videoSrc && "▶ "}
+                            {clock(e.atSec)}
+                          </span>
+                          <span>{e.what}</span>
+                        </>
+                      );
+                      return (
+                        <li key={key}>
+                          {videoSrc ? (
+                            <button
+                              type="button"
+                              className={playingKey === key ? "moment on" : "moment"}
+                              aria-label={`Play from ${spokenTime(e.atSec)}: ${e.what}`}
+                              onClick={() => playFrom(e.atSec, key)}
+                            >
+                              {inner}
+                            </button>
+                          ) : (
+                            <div className="moment">{inner}</div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </article>
+            ))}
+          </>
         )}
 
         {d.turnCounts.length > 0 && <Counts rows={d.turnCounts} />}
 
         {d.signal && hasSignal && (
-          <div className="field">
-            <div className="label">Traffic lights</div>
-            {d.signal.cycleSec !== undefined && <div className="num">Cycle {minutes(d.signal.cycleSec)} s</div>}
-            {green.map(([approach, sec]) => (
-              <div key={approach} className="num">
-                Green {minutes(sec)} s: {approach}
-              </div>
-            ))}
-          </div>
+          <>
+            <p className="sect">Traffic lights</p>
+            <div className="lights">
+              {d.signal.cycleSec !== undefined && (
+                <div>
+                  <b>{minutes(d.signal.cycleSec)} s</b>
+                  <span>Full cycle</span>
+                </div>
+              )}
+              {green.map(([approach, sec]) => (
+                <div key={approach}>
+                  <b>{minutes(sec)} s</b>
+                  <span>Green, {approach.charAt(0).toLowerCase() + approach.slice(1)}</span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
     </Screen>
   );
 }
 
+/** 0.5 -> "Vehicles in 30 seconds", 3 -> "Vehicles in 3 minutes" */
+function perLabel(perMinutes: number): string {
+  if (perMinutes < 2) return `Vehicles in ${Math.round(perMinutes * 60)} seconds`;
+  return `Vehicles in ${minutes(perMinutes)} minutes`;
+}
+
+const TURNS = [
+  { key: "left", label: "Left", cls: "L" },
+  { key: "straight", label: "Straight", cls: "S" },
+  { key: "right", label: "Right", cls: "R" },
+] as const;
+
 function Counts({ rows }: { rows: TurnCount[] }) {
   const same = rows.every((r) => r.perMinutes === rows[0].perMinutes);
   return (
-    <div className="field">
-      <div className="label">{same ? `Vehicles per ${minutes(rows[0].perMinutes)} minutes` : "Vehicles counted"}</div>
-      <div className="tablebox">
-        <table className="counts">
-          <thead>
-            <tr>
-              <th scope="col">Approach</th>
-              <th scope="col">Left</th>
-              <th scope="col">Straight</th>
-              <th scope="col">Right</th>
-              {!same && <th scope="col">Minutes</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={i}>
-                <th scope="row">{r.approach}</th>
-                <td>{r.left}</td>
-                <td>{r.straight}</td>
-                <td>{r.right}</td>
-                {!same && <td>{minutes(r.perMinutes)}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+    <>
+      <p className="sect">{same ? perLabel(rows[0].perMinutes) : "Vehicles counted"}</p>
+      <div className="card flows">
+        {rows.map((r, i) => {
+          const total = r.left + r.straight + r.right;
+          return (
+            <div key={i} className="flow" role="group" aria-label={r.approach}>
+              <div className="row1">
+                <b>{r.approach}</b>
+                <span>{same ? total : `${total} in ${minutes(r.perMinutes)} min`}</span>
+              </div>
+              <div className="bars" aria-hidden="true">
+                {TURNS.filter((t) => r[t.key] > 0).map((t) => (
+                  <span key={t.key} className={t.cls} style={{ flex: r[t.key] }}>
+                    {r[t.key]}
+                  </span>
+                ))}
+              </div>
+              <p className="sr">{`Left ${r.left}, straight ${r.straight}, right ${r.right}`}</p>
+            </div>
+          );
+        })}
+        <div className="legend" aria-hidden="true">
+          {TURNS.map((t) => (
+            <span key={t.key}>
+              <i className={t.cls} />
+              {t.label}
+            </span>
+          ))}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

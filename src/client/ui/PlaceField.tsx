@@ -119,25 +119,30 @@ export function PlaceField({ value, located, onType, onPick }: {
   return (
     <div className="field place-field">
       <label className="label" htmlFor="place">
-        Place <small>optional</small>
+        Where is this junction?
       </label>
-      <input
-        className="input"
-        id="place"
-        role="combobox"
-        aria-autocomplete="list"
-        aria-expanded={open}
-        aria-controls={LIST_ID}
-        aria-activedescendant={open && active >= 0 ? `place-suggestion-${active}` : undefined}
-        value={value}
-        placeholder="Road names or a landmark"
-        autoComplete="off"
-        enterKeyHint="next"
-        onChange={(e) => type(e.currentTarget.value)}
-        onKeyDown={onKeyDown}
-        onBlur={dismiss}
-      />
-      <ul className="place-suggestions" id={LIST_ID} role="listbox" aria-label="Suggested places" hidden={!open}>
+      <div className="search">
+        <svg className="ico" width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M10 2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2m0 2a6 6 0 1 0 0 12 6 6 0 0 0 0-12" />
+        </svg>
+        <input
+          className="input"
+          id="place"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls={LIST_ID}
+          aria-activedescendant={open && active >= 0 ? `place-suggestion-${active}` : undefined}
+          value={value}
+          placeholder="Road, junction or postal code"
+          autoComplete="off"
+          enterKeyHint="search"
+          onChange={(e) => type(e.currentTarget.value)}
+          onKeyDown={onKeyDown}
+          onBlur={dismiss}
+        />
+      </div>
+      <ul className="results" id={LIST_ID} role="listbox" aria-label="Suggested places" hidden={!open}>
         {open &&
           suggestions.map((p, i) => (
             <li
@@ -152,17 +157,28 @@ export function PlaceField({ value, located, onType, onPick }: {
                 pick(p);
               }}
             >
-              {p.label}
+              <span className="pin" aria-hidden="true" />
+              <span>
+                <span className="t">{p.label}</span>
+                {p.postal && <span className="a">Singapore {p.postal}</span>}
+              </span>
             </li>
           ))}
       </ul>
       {canLocate() && (
-        <button type="button" className="place-locate" disabled={finding} onClick={useMyLocation}>
-          {finding ? "Finding you..." : "Use my location"}
+        <button type="button" className="locbtn" disabled={finding} onClick={useMyLocation}>
+          {finding ? (
+            <span className="spin" aria-hidden="true" />
+          ) : (
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8m-1-7h2v3.1A8 8 0 0 1 19.9 11H23v2h-3.1A8 8 0 0 1 13 19.9V23h-2v-3.1A8 8 0 0 1 4.1 13H1v-2h3.1A8 8 0 0 1 11 4.1zm1 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12" />
+            </svg>
+          )}
+          {finding ? "Finding where you are..." : "Use my location"}
         </button>
       )}
-      <p className="place-status" aria-live="polite">
-        {status}
+      <p className={located ? "hint place-status ok" : "hint place-status"} aria-live="polite">
+        {status ?? "Planners find your report by this place. Optional."}
       </p>
     </div>
   );

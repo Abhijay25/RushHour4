@@ -129,21 +129,22 @@ export function VoiceRow({ note, onSaved, onDelete }: Props) {
 
   return (
     <>
-      <div className="voice">
-        <button
-          type="button"
-          className="round"
-          aria-label="Record a voice note"
-          aria-disabled={mode === "starting"}
-          onClick={() => mode !== "starting" && void start()}
-        >
+      <button
+        type="button"
+        className="voice"
+        aria-label="Record a voice note"
+        aria-disabled={mode === "starting"}
+        onClick={() => mode !== "starting" && void start()}
+      >
+        <span className="round" aria-hidden="true">
           &#127908;
-        </button>
-        <div className="grow">
+        </span>
+        <span className="grow">
           <b>Or say it</b>
-          <div className="hint">Up to 2 minutes</div>
-        </div>
-      </div>
+          <br />
+          <span className="hint">Tap to record, up to 2 minutes</span>
+        </span>
+      </button>
       {failed && <div className="hint err">The recording stopped. Try again, or type your note.</div>}
     </>
   );

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { LIMITS } from "../../shared/validation";
 import type { VoiceNote } from "../device/voiceRecorder";
 import { MAX_RETRIES, type Action, type UploadState } from "../uploadState";
-import { clock, megabytes } from "./trim";
+import { clock, megabytes, transferred } from "./trim";
 import { PlaceField } from "./PlaceField";
 import { TrimSlider } from "./TrimSlider";
 import { VoiceRow } from "./VoiceRow";
@@ -13,22 +13,27 @@ export type ClipInfo = Partial<Pick<Of<"selected">, "video" | "trim" | "place" |
 
 export const VIDEO_ACCEPT = "video/mp4,video/quicktime,video/webm,video/*";
 
-export function Screen({ title, onCancel, cancelLabel, children, bar }: {
+export function Screen({ title, onCancel, cancelLabel, back, children, bar }: {
   title: string;
   onCancel?: () => void;
   cancelLabel?: string;
+  /** Shows "Back" instead of "Cancel" on the left. */
+  back?: boolean;
   children: ReactNode;
   bar: ReactNode;
 }) {
   return (
     <section className="screen">
       <header className="topbar">
+        <div className="side">
+          {onCancel && (
+            <button type="button" className="textbtn" aria-label={cancelLabel ?? (back ? "Back" : undefined)} onClick={onCancel}>
+              {back ? "\u2039 Back" : "Cancel"}
+            </button>
+          )}
+        </div>
         <h1>{title}</h1>
-        {onCancel && (
-          <button type="button" className="textbtn" aria-label={cancelLabel} onClick={onCancel}>
-            Cancel
-          </button>
-        )}
+        <div className="side r" />
       </header>
       {children}
       <div className="bar">{bar}</div>
@@ -64,7 +69,7 @@ export function ClipRow({ s, poster }: { s: ClipInfo; poster?: string }) {
   return (
     <div className="clip">
       <div className="thumb" style={poster ? { backgroundImage: `url(${poster})`, backgroundSize: "cover" } : undefined} />
-      <div style={{ minWidth: 0 }}>
+      <div className="grow">
         <div className="t">{s.place || s.video?.fileName || "Your clip"}</div>
         <div className="hint">{extra}</div>
       </div>
@@ -91,11 +96,8 @@ export function StartScreen({ problem, sampleBusy, sampleFailed, onPick, onSampl
             </div>
           )}
           {sampleFailed && <div className="why">Couldn't load the sample video. Try again.</div>}
-          <button type="button" className="second" aria-disabled={sampleBusy} onClick={() => !sampleBusy && onSample()}>
-            Try our sample video
-          </button>
           <label className="main">
-            Film or pick a video
+            <span aria-hidden="true">&#127909;</span> Film or pick a video
             <input
               type="file"
               className="sr"
@@ -107,11 +109,32 @@ export function StartScreen({ problem, sampleBusy, sampleFailed, onPick, onSampl
               }}
             />
           </label>
+          <button type="button" className="textbtn accent" aria-disabled={sampleBusy} onClick={() => !sampleBusy && onSample()}>
+            Try our sample video
+          </button>
         </>
       }
     >
-      <div className="scroll intro">
-        <p>Film the junction that jams every day. We'll check the clip is usable.</p>
+      <div className="scroll">
+        <Hero />
+        <div className="field">
+          <h2 className="h2">Show us the junction that jams</h2>
+          <p className="lead">Film it for 30 seconds or more. We find out why it jams and share it with the planners who can fix it.</p>
+        </div>
+        <ol className="steps">
+          <li>
+            <b>1</b>
+            <span>Film from a bridge or a pavement, phone held still</span>
+          </li>
+          <li>
+            <b>2</b>
+            <span>Say where it is</span>
+          </li>
+          <li>
+            <b>3</b>
+            <span>See why it jams in about a minute</span>
+          </li>
+        </ol>
       </div>
     </Screen>
   );
@@ -187,18 +210,18 @@ export function ClipScreen({ s, dispatch, media, voice, onVoice, onUpload, onCan
           </span>
         </div>
 
-        <TrimSlider
-          durationSec={s.durationSec}
-          trim={s.trim}
-          tooLong={tooLong}
-          onChange={(t) => dispatch({ type: "setTrim", ...t })}
-        />
-
         <PlaceField
           value={s.place}
           located={!!s.placePin}
           onType={(place) => dispatch({ type: "setPlace", place })}
           onPick={(p) => dispatch({ type: "pickPlace", ...p })}
+        />
+
+        <TrimSlider
+          durationSec={s.durationSec}
+          trim={s.trim}
+          tooLong={tooLong}
+          onChange={(t) => dispatch({ type: "setTrim", ...t })}
         />
 
         <div className="field">
@@ -279,7 +302,7 @@ export function UploadingScreen({ s, poster, onCancel }: { s: Of<"uploading">; p
             <div className={s.retrying ? "fill paused" : "fill"} style={{ width: `${pct}%` }} />
           </div>
           <div className="nums">
-            <span>{total > 0 ? `${Math.round(done / 1024 ** 2)} of ${megabytes(total)}` : ""}</span>
+            <span>{total > 0 ? transferred(done, total) : ""}</span>
             <span>{left}</span>
           </div>
         </div>
@@ -328,7 +351,7 @@ export function CheckingScreen({ s, poster, onCancel }: { s: Of<"checking">; pos
         <ClipRow s={s} poster={poster} />
         <div className="scan" aria-hidden="true" />
         <div aria-live="polite">
-          <p className="big">Checking the video...</p>
+          <h2 className="h2">Checking the video...</h2>
           <div className="hint">Gemini is looking for the junction and the traffic. This takes up to 20 seconds.</div>
           {slow && <div className="hint">Taking longer than usual.</div>}
         </div>
@@ -337,14 +360,21 @@ export function CheckingScreen({ s, poster, onCancel }: { s: Of<"checking">; pos
   );
 }
 
-function CheckRow({ ok, icon, label, yes }: { ok: boolean; icon: string; label: string; yes: string }) {
+function CheckRow({ ok, label, yes }: { ok: boolean; label: string; yes: string }) {
   return (
-    <li className={ok ? "row" : "row no"}>
-      <span className="ico" aria-hidden="true">
-        {icon}
-      </span>
-      {label}: {ok ? yes : "No"}
+    <li>
+      <span className="k">{label}</span>
+      <span className={ok ? "v" : "v no"}>{ok ? yes : "No"}</span>
     </li>
+  );
+}
+
+function Headline({ title, lead }: { title: string; lead?: string }) {
+  return (
+    <div className="field">
+      <h2 className="h2">{title}</h2>
+      {lead && <p className="lead">{lead}</p>}
+    </div>
   );
 }
 
@@ -354,13 +384,13 @@ export function ReadyScreen({ s, onContinue, onStartOver }: { s: Of<"ready">; on
   const junction = c?.junctionType.trim() ?? "";
   return (
     <Screen
-      title="Looks good"
+      title="Clip checked"
       bar={
         <>
           <button type="button" className="main" onClick={onContinue}>
             See why it jams
           </button>
-          <button type="button" className="textbtn" onClick={onStartOver}>
+          <button type="button" className="textbtn accent" onClick={onStartOver}>
             Check another video
           </button>
         </>
@@ -372,24 +402,29 @@ export function ReadyScreen({ s, onContinue, onStartOver }: { s: Of<"ready">; on
         </div>
         {c ? (
           <>
-            <ul className="card checks">
-              <CheckRow ok={junction !== ""} icon="&#10010;" label="Junction" yes={junction} />
-              <CheckRow ok={c.trafficVisible} icon="&#128663;" label="Traffic" yes="clearly visible" />
-              <CheckRow ok={c.cameraStable} icon="&#127909;" label="Camera" yes="steady" />
+            <Headline title="Looks good" lead={readySummary(junction, c.trafficVisible)} />
+            <ul className="card rows">
+              <CheckRow ok={junction !== ""} label="Junction" yes={junction} />
+              <CheckRow ok={c.trafficVisible} label="Traffic" yes="Clearly visible" />
+              <CheckRow ok={c.cameraStable} label="Camera" yes="Steady" />
             </ul>
-            <p>{readySummary(junction, c.trafficVisible)}</p>
           </>
         ) : (
-          <div className="card wait">You chose to use this clip anyway. Results may be less accurate.</div>
+          <>
+            <Headline title="Looks good" />
+            <div className="card wait">You chose to use this clip anyway. Results may be less accurate.</div>
+          </>
         )}
       </div>
     </Screen>
   );
 }
 
-function readySummary(junction: string, traffic: boolean): string {
-  const parts = [junction ? `a ${junction} junction` : "", traffic ? "traffic clearly visible" : ""].filter(Boolean);
-  return parts.length ? `Looks good: ${parts.join(", ")}.` : "Looks good.";
+function readySummary(junction: string, traffic: boolean): string | undefined {
+  const parts = [junction ? `A ${junction} junction` : "", traffic ? "traffic clearly visible" : ""].filter(Boolean);
+  if (!parts.length) return undefined;
+  const text = parts.join(", ");
+  return `${text[0].toUpperCase()}${text.slice(1)}.`;
 }
 
 /** "The camera moves a lot. Rest the phone on the railing." -> reason and tip */
@@ -403,13 +438,13 @@ export function RejectedScreen({ s, dispatch }: { s: Of<"rejected">; dispatch: D
   const problems = s.check?.problems.length ? s.check.problems : [s.reason];
   return (
     <Screen
-      title="This clip may not work"
+      title="Clip checked"
       bar={
         <>
           <button type="button" className="main" onClick={() => dispatch({ type: "cancel" })}>
             Pick another video
           </button>
-          <button type="button" className="textbtn" onClick={() => dispatch({ type: "uploadAnyway" })}>
+          <button type="button" className="textbtn accent" onClick={() => dispatch({ type: "uploadAnyway" })}>
             Upload anyway
           </button>
         </>
@@ -419,13 +454,14 @@ export function RejectedScreen({ s, dispatch }: { s: Of<"rejected">; dispatch: D
         <div className="status wait" aria-hidden="true">
           !
         </div>
-        <ul className="card problems">
+        <Headline title="This clip may not work" lead="A better clip gives a better answer." />
+        <ul className="card rows problems">
           {problems.map((p) => {
             const [reason, tip] = splitProblem(p);
             return (
               <li key={p}>
                 <b>{reason}</b>
-                {tip && <div className="hint">{tip}</div>}
+                {tip && <span className="tip">{tip}</span>}
               </li>
             );
           })}
@@ -439,14 +475,14 @@ export function RejectedScreen({ s, dispatch }: { s: Of<"rejected">; dispatch: D
 export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRetry: () => void; onStartOver: () => void }) {
   return (
     <Screen
-      title="Something went wrong on our side."
+      title="Not finished"
       bar={
         s.retryable ? (
           <>
             <button type="button" className="main" onClick={onRetry}>
               Try again
             </button>
-            <button type="button" className="textbtn" onClick={onStartOver}>
+            <button type="button" className="textbtn accent" onClick={onStartOver}>
               Start over
             </button>
           </>
@@ -461,12 +497,45 @@ export function ErrorScreen({ s, onRetry, onStartOver }: { s: Of<"error">; onRet
         <div className="status stop" aria-hidden="true">
           &#10005;
         </div>
-        <p>
-          {s.uploaded
-            ? "Your video is saved, so you won't need to upload it again."
-            : "The upload didn't finish. Check your signal and try again."}
-        </p>
+        <Headline
+          title="Something went wrong on our side."
+          lead={
+            s.uploaded
+              ? "Your video is saved, so you won't need to upload it again."
+              : "The upload didn't finish. Check your signal and try again."
+          }
+        />
       </div>
     </Screen>
+  );
+}
+
+/** The start screen's picture: a junction with a queue on one approach. */
+function Hero() {
+  return (
+    <div className="hero" aria-hidden="true">
+      <svg viewBox="0 0 400 300">
+        <rect width="400" height="300" fill="#2b313b" />
+        <rect y="120" width="400" height="60" fill="#4a5361" />
+        <rect x="170" width="60" height="300" fill="#4a5361" />
+        <g fill="#FFB020">
+          <rect x="20" y="128" width="26" height="14" rx="3" />
+          <rect x="52" y="128" width="26" height="14" rx="3" />
+          <rect x="84" y="128" width="26" height="14" rx="3" />
+          <rect x="116" y="128" width="26" height="14" rx="3" />
+          <rect x="148" y="128" width="16" height="14" rx="3" />
+        </g>
+        <g fill="#cfd3da">
+          <rect x="250" y="158" width="26" height="14" rx="3" />
+          <rect x="330" y="158" width="26" height="14" rx="3" />
+          <rect x="178" y="20" width="14" height="26" rx="3" />
+          <rect x="208" y="230" width="14" height="26" rx="3" />
+        </g>
+        <circle cx="245" cy="105" r="9" fill="#C8321F" />
+        <text x="20" y="40" fill="#fff" fontSize="20" fontWeight="700" fontFamily="system-ui">
+          Every day, 6 to 7 pm
+        </text>
+      </svg>
+    </div>
   );
 }

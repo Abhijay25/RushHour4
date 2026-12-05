@@ -41,7 +41,7 @@ function Harness({ onPick = () => {} }: { onPick?: (p: Place) => void }) {
 }
 
 const input = () => screen.getByRole("combobox") as HTMLInputElement;
-const options = () => screen.queryAllByRole("option").map((o) => o.textContent);
+const options = () => screen.queryAllByRole("option").map((o) => o.querySelector(".t")?.textContent);
 const typeText = (t: string) => fireEvent.change(input(), { target: { value: t } });
 const settle = async (ms = 250) => {
   await act(async () => {
@@ -101,7 +101,7 @@ describe("place suggestions", () => {
     await settle();
     expect(options()).toEqual([]);
     expect(input().value).toBe("clem");
-    expect(screen.getByText("", { selector: ".place-status" }).textContent).toBe("");
+    expect(document.querySelector(".place-status")?.textContent).toBe("Planners find your report by this place. Optional.");
   });
 
   it("picks with the pointer, fills the label and says the location was added", async () => {
@@ -246,7 +246,7 @@ describe("use my location", () => {
     geolocation(() => {});
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "Use my location" }));
-    const button = screen.getByRole("button", { name: "Finding you..." }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "Finding where you are..." }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
 

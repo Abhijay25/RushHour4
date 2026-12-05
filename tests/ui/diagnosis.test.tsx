@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../../src/client/App";
 import { DiagnosisScreen, isDiagnosis } from "../../src/client/ui/DiagnosisScreen";
@@ -87,10 +87,10 @@ describe("ready screen", () => {
     const calls = pendingFetch();
     render(<App initial={{ status: "ready", uploadId: "u1", check, ...draft }} />);
     click("See why it jams");
-    click("Cancel");
-    expect(title()).toBe("Looks good");
+    click("Back");
+    expect(title()).toBe("Clip checked");
     await calls[0].reply(200, diagnosis);
-    expect(title()).toBe("Looks good");
+    expect(title()).toBe("Clip checked");
   });
 });
 
@@ -99,7 +99,7 @@ describe("late answers", () => {
     const calls = pendingFetch({ rejectOnAbort: false });
     render(<App initial={{ status: "ready", uploadId: "u1", check, ...draft }} />);
     click("See why it jams");
-    click("Cancel");
+    click("Back");
     click("See why it jams");
     expect(calls).toHaveLength(2);
     await calls[0].reply(200, { ...diagnosis, summary: "stale" });
@@ -152,12 +152,12 @@ describe("diagnosis screen", () => {
     expect(screen.getByText("Medium confidence")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Short right-turn pocket" })).toBeTruthy();
     expect(screen.getByText("Queue reaches past the pocket")).toBeTruthy();
-    expect(screen.getByText("Vehicles per 3 minutes")).toBeTruthy();
-    const row = screen.getByRole("row", { name: /Commonwealth Ave West eastbound/ });
-    expect(row.textContent).toContain("12");
-    expect(row.textContent).toContain("80");
-    expect(row.textContent).toContain("41");
-    expect(screen.getByText("Cycle 120 s")).toBeTruthy();
+    expect(screen.getByText("1 cause")).toBeTruthy();
+    expect(screen.getByText("Vehicles in 3 minutes")).toBeTruthy();
+    const flow = screen.getByRole("group", { name: /Commonwealth Ave West eastbound/ });
+    expect(flow.textContent).toContain("133");
+    expect(screen.getByText("Left 12, straight 80, right 41")).toBeTruthy();
+    expect(screen.getByText("Full cycle").previousSibling?.textContent).toBe("120 s");
     expect(screen.queryByText(/isn't sure/)).toBeNull();
   });
 
@@ -168,7 +168,7 @@ describe("diagnosis screen", () => {
     const player = container.querySelector("video")!;
     expect(player.getAttribute("src")).toBe("/sample.mp4");
 
-    click("Play from 1 minute 23 seconds");
+    fireEvent.click(screen.getByRole("button", { name: /^Play from 1 minute 23 seconds/ }));
     expect(player.currentTime).toBe(83);
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
   });
@@ -179,8 +179,8 @@ describe("diagnosis screen", () => {
     await calls[0].reply(200, { ...diagnosis, causes: [], signal: null, confidence: "low" });
     expect(screen.getByText("Gemini isn't sure about this one. Watch the clips before acting on it.")).toBeTruthy();
     expect(screen.getByText("No clear cause found in this clip.")).toBeTruthy();
-    expect(screen.queryByText(/Cycle/)).toBeNull();
-    expect(screen.getByText("Vehicles per 3 minutes")).toBeTruthy();
+    expect(screen.queryByText("Full cycle")).toBeNull();
+    expect(screen.getByText("Vehicles in 3 minutes")).toBeTruthy();
   });
 
   it("shows an error with Try again, which asks again", async () => {
@@ -217,5 +217,20 @@ describe("diagnosis screen", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     click("Check another video");
     expect(onStartOver).toHaveBeenCalled();
+  });
+});
+
+describe("vehicle counts for screen readers", () => {
+  it("say every turn with its count, zeros included, and hide the coloured bars", async () => {
+    const calls = pendingFetch();
+    renderScreen();
+    await calls[0].reply(200, {
+      ...diagnosis,
+      turnCounts: [{ approach: "From the left of the frame", left: 0, straight: 31, right: 7, perMinutes: 0.5 }],
+    });
+    expect(screen.getByText("Vehicles in 30 seconds")).toBeTruthy();
+    const flow = screen.getByRole("group", { name: "From the left of the frame" });
+    expect(within(flow).getByText("Left 0, straight 31, right 7")).toBeTruthy();
+    expect(flow.querySelector(".bars")?.getAttribute("aria-hidden")).toBe("true");
   });
 });
