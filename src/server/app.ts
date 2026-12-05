@@ -40,7 +40,8 @@ export function buildApp(deps: Deps) {
   app.get("/healthz", async () => ({ ok: true }));
 
   // A redirect to a signed URL lets Cloud Storage answer the Range requests phones need to play video.
-  app.get("/sample.mp4", async (req, reply) => {
+  // No HEAD: the signed URL is only valid for GET.
+  app.get("/sample.mp4", { exposeHeadRoute: false }, async (req, reply) => {
     try {
       const url = await deps.storage.createReadUrl(deps.sampleVideo.path);
       return reply.header("cache-control", "no-store").redirect(url, 302);

@@ -34,6 +34,11 @@ describe("GET /sample.mp4", () => {
     expect(d.storage.createReadUrl).toHaveBeenCalledWith("samples/junction.mp4");
   });
 
+  it("does not answer HEAD, since the signed URL only allows GET", async () => {
+    const res = await buildApp(deps()).inject({ method: "HEAD", url: "/sample.mp4" });
+    expect(res.statusCode).toBe(404);
+  });
+
   it("returns 502 when the read URL cannot be made", async () => {
     const d = deps();
     d.storage.createReadUrl = vi.fn(async () => {
