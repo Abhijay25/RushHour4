@@ -219,7 +219,11 @@ export function ClipScreen({ s, dispatch, media, voice, onVoice, onUpload, onCan
             placeholder="When does it jam, and which lane backs up?"
             onChange={(e) => dispatch({ type: "setNote", note: e.currentTarget.value })}
           />
-          <VoiceRow note={voice} onSaved={onVoice} onDelete={() => onVoice(undefined)} />
+          {s.uploadId ? (
+            <div className="hint">Voice notes work with your own video.</div>
+          ) : (
+            <VoiceRow note={voice} onSaved={onVoice} onDelete={() => onVoice(undefined)} />
+          )}
         </div>
       </div>
       {confirm && (
@@ -352,16 +356,19 @@ function CheckRow({ ok, icon, label, yes }: { ok: boolean; icon: string; label: 
 }
 
 // 5. ready
-export function ReadyScreen({ s, onContinue }: { s: Of<"ready">; onContinue?: () => void }) {
+export function ReadyScreen({ s, onStartOver }: { s: Of<"ready">; onStartOver: () => void }) {
   const c = s.check;
   const junction = c?.junctionType.trim() ?? "";
   return (
     <Screen
       title="Looks good"
       bar={
-        <button type="button" className="main" onClick={onContinue}>
-          Continue
-        </button>
+        <>
+          <div className="hint next">Next: Gemini explains why it jams. Coming soon.</div>
+          <button type="button" className="main" onClick={onStartOver}>
+            Check another video
+          </button>
+        </>
       }
     >
       <div className="scroll">

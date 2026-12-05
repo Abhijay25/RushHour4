@@ -153,3 +153,4 @@ label.main:focus-within{outline:3px solid var(--focus);outline-offset:2px}
 .sheet{width:100%;max-width:480px;background:var(--surface);border-radius:var(--radius) var(--radius) 0 0;padding:var(--sp-5) var(--sp-4) calc(var(--sp-4) + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:var(--sp-2)}
 .sheet h2{font-size:var(--fs-lg);margin:0 0 var(--sp-2)}
 .second.danger{color:var(--stop)}
+.bar .next{text-align:center}
