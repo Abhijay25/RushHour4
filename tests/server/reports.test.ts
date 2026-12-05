@@ -155,6 +155,16 @@ function app(m: ReturnType<typeof memory>, diagnoseAnswer = diagnosis("Short rig
 }
 
 describe("GET /api/reports", () => {
+  it("answers with rounded coordinates and leaves out a report just outside the box", async () => {
+    const m = memory();
+    await diagnosed(m, A, 1.31449, 103.76451, "2026-12-05T01:00:00Z");
+    await diagnosed(m, B, 1.31904, 103.76449, "2026-12-05T02:00:00Z");
+    const res = await app(m).inject({ method: "GET", url: "/api/reports?bbox=103.76,1.31,103.769,1.319" });
+    expect(res.json().reports.map((r: { uploadId: string; lat: number; lng: number }) => [r.uploadId, r.lat, r.lng])).toEqual([
+      [A, 1.314, 103.765],
+    ]);
+  });
+
   it("returns 400 without a usable bbox", async () => {
     const res = await app(memory()).inject({ method: "GET", url: "/api/reports?bbox=1,2,3" });
     expect(res.statusCode).toBe(400);

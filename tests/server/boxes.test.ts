@@ -292,6 +292,18 @@ describe("POST /api/boxes", () => {
     expect(boxes.estimateDemand).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uploads: [] }));
   });
 
+  it("auto-selection tests the box with exact coordinates, not the rounded ones planners see", async () => {
+    const { app, storage } = setup();
+    const id = "11111111-2222-3333-4444-555555555555";
+    // 1.31904 rounds to 1.319, the box's north edge, but is outside it.
+    const c = { check: { ok: true, junctionType: "4-way", problems: [] }, startSec: 0, endSec: 60, place: "Clementi", lat: 1.31904, lng: 103.764 };
+    storage.files.set(`uploads/${id}/check.json`, c);
+    const diagnosis = { summary: "x", causes: [], turnCounts: [], signal: null, confidence: "low" as const };
+    storage.files.set(diagnosisPath(id, checkKey(c)), diagnosis);
+    await saveReport(storage, id, checkKey(c), c, diagnosis);
+    expect((await createBox(app)).uploadIds).toEqual([]);
+  });
+
   it("leaves out uploadIds that have no check", async () => {
     const { app } = setup();
     const body = await createBox(app, { bbox: BBOX, uploadIds: ["11111111-2222-3333-4444-555555555555"] });
