@@ -63,6 +63,19 @@ describe("context", () => {
     expect(s).toMatchObject({ voice: undefined });
   });
 
+  it("keeps a picked place's coordinates until the place is typed over", () => {
+    let s = reduce(selected(), { type: "pickPlace", label: "Clementi MRT", lat: 1.315, lng: 103.765 });
+    expect(s).toMatchObject({ place: "Clementi MRT", placeLatLng: { lat: 1.315, lng: 103.765 } });
+    s = reduce(s, { type: "startUpload" });
+    expect(s).toMatchObject({ status: "uploading", placeLatLng: { lat: 1.315, lng: 103.765 } });
+    s = reduce(s, { type: "uploadFailed", message: "x" });
+    expect(s).toMatchObject({ status: "error", placeLatLng: { lat: 1.315, lng: 103.765 } });
+
+    let typed = reduce(selected(), { type: "pickPlace", label: "Clementi MRT", lat: 1.315, lng: 103.765 });
+    typed = reduce(typed, { type: "setPlace", place: "Clementi MRT exit B" });
+    expect(typed).toMatchObject({ place: "Clementi MRT exit B", placeLatLng: undefined });
+  });
+
   it("blocks upload when the kept range is invalid", () => {
     let s = selected();
     s = reduce(s, { type: "setTrim", startSec: 100, endSec: 110 });

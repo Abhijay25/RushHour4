@@ -68,6 +68,13 @@ button,input,textarea{font:inherit;color:inherit}
 .input,.textarea{width:100%;min-height:var(--tap);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);padding:var(--sp-3);font-size:16px}
 .textarea{min-height:88px;resize:none}
 .input::placeholder,.textarea::placeholder{color:var(--text-3)}
+.place-suggestions{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--sp-1)}
+.place-suggestions[hidden]{display:none}
+.place-suggestion{min-height:var(--tap);display:flex;align-items:center;padding:var(--sp-2) var(--sp-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);font-size:var(--fs-sm);cursor:pointer}
+.place-suggestion[aria-selected="true"]{border-color:var(--text-2)}
+.place-locate{align-self:flex-start;min-height:var(--tap);padding:0 var(--sp-3);border:1px solid var(--border);border-radius:var(--radius-sm);background:transparent;font-weight:600;cursor:pointer}
+.place-locate:disabled{opacity:.6;cursor:default}
+.place-status{margin:0;min-height:1em;font-size:var(--fs-sm);color:var(--text-2)}
 
 /* trim */
 .trimhead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;column-gap:var(--sp-3)}

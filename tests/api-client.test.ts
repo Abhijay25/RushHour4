@@ -284,6 +284,12 @@ describe("retryCheck", () => {
     expect(actions).toEqual([{ type: "checked", check: goodCheck }]);
   });
 
+  it("sends a picked place as {label, lat, lng}", async () => {
+    const { calls } = fakeServer();
+    await retryCheck({ ...args, placeLatLng: { lat: 1.315, lng: 103.765 }, dispatch: () => {} });
+    expect(JSON.parse(String(calls[0].init.body)).place).toEqual({ label: "p", lat: 1.315, lng: 103.765 });
+  });
+
   it("dispatches checkFailed with the server's message on a 409", async () => {
     fakeServer({ complete: () => json({ message: "The video hasn't finished uploading yet." }, 409) });
     const actions: Action[] = [];
