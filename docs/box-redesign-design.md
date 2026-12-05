@@ -18,7 +18,7 @@ When we change a road (add a lane, close a road, add a split), every driver pick
 4. Gemini suggests changes, for example:
    - **A. Longer right-turn arrow.** Total time -12%.
    - **B. Split road:** a slip road from Commonwealth Ave West to Clementi Ave 2, rejoining Clementi Ave 3 further up. Total time -18%, but the rejoin point goes from 50% to 97% full: a **new hotspot**, flagged red.
-   - **C. Ban the U-turn at peak.** Total time -1%, dropped as not worth it.
+   - **C. Ban the left turn into a side road at peak.** Total time -1%, dropped as not worth it. (The model never allows U-turns, so "ban the U-turn" isn't on the menu.)
 5. The planner sees the ranked list, and the map coloured by how full each road is, before and after.
 
 **Roadworks** use the same steps. The change is "close this road" or "close one lane", and the result is the detour each driver takes and the extra minutes per trip. Gemini then suggests ways to make the detour faster (more green time on the detour, a temporary turn), and those are tested too.
