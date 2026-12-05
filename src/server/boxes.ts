@@ -1,3 +1,4 @@
+import { segmentsFromLtaRoads } from "./ltaRoads";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { AssignResult, assign } from "../sim/assign";
@@ -209,7 +210,7 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     return result;
   }
 
-  app.post<{ Body: { bbox?: unknown; hour?: unknown; uploadIds?: unknown; speedSegments?: unknown } }>("/api/boxes", async (req, reply) => {
+  app.post<{ Body: { bbox?: unknown; hour?: unknown; uploadIds?: unknown; speedSegments?: unknown; ltaRoads?: unknown } }>("/api/boxes", async (req, reply) => {
     const body = req.body ?? {};
     const problem = bboxProblem(body.bbox);
     if (problem) return reply.code(400).send({ message: problem });
@@ -222,6 +223,9 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     }
     const segmentsProblem = body.speedSegments === undefined ? null : speedSegmentsProblem(body.speedSegments);
     if (segmentsProblem) return reply.code(400).send({ message: segmentsProblem });
+    // The LTA map can pass its /api/traffic/heatmap features as they are; explicit speedSegments win.
+    const fromLta = body.speedSegments === undefined && body.ltaRoads !== undefined ? segmentsFromLtaRoads(body.ltaRoads, MAX_SEGMENTS) : undefined;
+    if (typeof fromLta === "string") return reply.code(400).send({ message: fromLta });
 
     const bbox = body.bbox as BBox;
     const hour = (body.hour as number | undefined) ?? singaporeHour(deps.now?.() ?? new Date());
@@ -234,7 +238,7 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
       return reply.code(502).send(failed);
     }
 
-    const segments = body.speedSegments as SpeedSegment[] | undefined;
+    const segments = (body.speedSegments as SpeedSegment[] | undefined) ?? fromLta;
     const matched = segments?.length ? deps.speedsFromSegments(net, segments) : {};
     const speeds = Object.keys(matched).length ? matched : null;
 

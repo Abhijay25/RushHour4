@@ -365,6 +365,29 @@ describe("POST /api/boxes", () => {
     expect(boxes.estimateDemand).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ speeds: null }));
   });
 
+  it("takes the LTA map's road features as they are and uses their speeds", async () => {
+    const { app, boxes } = setup();
+    const ltaRoads = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: [[SEGMENT.lng1, SEGMENT.lat1], [SEGMENT.lng2, SEGMENT.lat2]] },
+          properties: { road_name: "CLEMENTI AVENUE 3", avg_speed_kmh: 20 },
+        },
+      ],
+    };
+    const body = await createBox(app, { bbox: BBOX, ltaRoads });
+    expect(boxes.speedsFromSegments).toHaveBeenCalledWith(expect.anything(), [SEGMENT]);
+    expect(body.calibration.usedLtaSpeeds).toBe(true);
+  });
+
+  it("rejects ltaRoads that are not road features with 400", async () => {
+    const { app } = setup();
+    const res = await app.inject({ method: "POST", url: "/api/boxes", payload: { bbox: BBOX, ltaRoads: "roads" } });
+    expect(res.statusCode).toBe(400);
+  });
+
   it("saves the box to storage", async () => {
     const { app, storage } = setup();
     const body = await createBox(app);
