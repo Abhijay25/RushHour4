@@ -293,6 +293,36 @@ describe("estimateDemand exit budgets", () => {
     expect(total(rowsFrom(d, "A"))).toBeCloseTo(90, 6);
   });
 
+  // A and B enter (residential, 180 each); X and Y are exits (180 each). A may not turn towards Y.
+  const A = far("A", 1.312, 103.761); const B = far("B", 1.318, 103.761);
+  const XX = far("XX", 1.312, 103.769); const YY = far("YY", 1.318, 103.769);
+  const res = (id: string, a: RoadNode, b: RoadNode) => road(id, a, b, { roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 });
+  const restricted = (entries: string[]): Network => ({
+    nodes: [A, B, J, XX, YY],
+    links: [res("A-J", A, J), res("B-J", B, J), res("J-XX", J, XX), res("J-YY", J, YY)],
+    bannedTurns: [{ from: "A-J", to: "J-YY" }], entries, exits: ["XX", "YY"],
+  });
+  const exitTotals = (d: Demand) => Object.fromEntries(["XX", "YY"].map((to) => [to, d.filter((r) => r.to === to).reduce((s, r) => s + r.vph, 0)]));
+
+  it("makes every typical trip that fits, moving another entry's trips aside when a turn ban needs it", () => {
+    const d = estimateDemand(restricted(["A", "B"]), { hour: 18 });
+    expect(total(d)).toBeCloseTo(360, 6);
+    expect(total(rowsFrom(d, "A"))).toBeCloseTo(180, 6);
+    expect(exitTotals(d).XX).toBeCloseTo(180, 6);
+    expect(exitTotals(d).YY).toBeCloseTo(180, 6);
+  });
+
+  it("gives the same exit totals for observed trips whatever order the entries come in", () => {
+    // 58.8 of 60 km/h on 1 lane: 58.8 x 150 x 0.02 = 176.4 vph at each entry; it all fits.
+    const speedsKmh = { "A-J": 58.8, "B-J": 58.8 };
+    const forward = exitTotals(estimateDemand(restricted(["A", "B"]), { hour: 18, speedsKmh }));
+    const backward = exitTotals(estimateDemand(restricted(["B", "A"]), { hour: 18, speedsKmh }));
+    expect(forward.XX).toBeCloseTo(backward.XX, 6);
+    expect(forward.YY).toBeCloseTo(backward.YY, 6);
+    expect(forward.XX).toBeLessThanOrEqual(180 + 1e-6);
+    expect(forward.XX + forward.YY).toBeCloseTo(352.8, 6);
+  });
+
   it("copes with a same-name exit that observed traffic has filled, sending the rest where there is room", () => {
     // X1 is observed (3375) and fills M (budget 2800). R is a residential street also called Expressway,
     // so it asks M for no through trips; it and X1's other trips go to Z.

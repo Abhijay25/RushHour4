@@ -132,44 +132,112 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
   };
   for (const r of rows) for (const [to, v] of r.through) add(r.id, to, v);
 
-  // Observed trips are sent in full: over the reachable exits by the room they have left, or by their
-  // typical flow when none has room.
-  for (const r of rows.filter((r) => r.observed && r.rest > 0)) {
-    const byRoom = r.targets.map((to) => room.get(to)!);
-    const weights = byRoom.some((w) => w > 0) ? byRoom : r.targets.map((to) => typical.get(to)!);
-    const sum = weights.reduce((s, w) => s + w, 0);
-    r.targets.forEach((to, j) => {
-      const v = sum > 0 ? (r.rest * weights[j]) / sum : r.rest / r.targets.length;
-      add(r.id, to, v);
-      room.set(to, Math.max(0, room.get(to)! - v));
-    });
+  // Observed trips first, all entries together against the room left; what no exit has room for is still
+  // sent, by typical exit flow. Then typical trips share the room still left, and are not made without it.
+  const observedRows = rows.filter((r) => r.observed && r.rest > 0);
+  const unplaced = allocate(observedRows, room, add);
+  for (const r of observedRows) {
+    const rest = unplaced.get(r.id)!;
+    if (!(rest > 0)) continue;
+    const sum = r.targets.reduce((s, to) => s + typical.get(to)!, 0);
+    for (const to of r.targets) add(r.id, to, sum > 0 ? (rest * typical.get(to)!) / sum : rest / r.targets.length);
   }
+  allocate(typicalRows.filter((r) => r.rest > 0), room, add);
+  return [...trips.values()];
+}
 
-  // Typical trips share the room left. Each round every entry offers its remaining trips to the exits it
-  // can reach, by their room; an exit offered more than its room takes its room, shared pro rata, and the
-  // rest is offered again. Trips no reachable exit has room for are not made.
-  const remaining = new Map(typicalRows.map((r) => [r.id, r.rest]));
+/**
+ * Send each entry's trips to the exits it can reach without taking any exit past its room. First by room,
+ * all entries at once: each round every entry offers what it has left to its exits by their room, and an
+ * exit offered more than its room takes its room pro rata. Then, while an entry still has trips, they move
+ * along a chain (this entry to an exit, another entry's trips at that exit to one of its other exits, ...)
+ * to an exit with room, so every trip that can fit does. Lowers room; returns what each entry could not send.
+ */
+function allocate(
+  rows: { id: NodeId; rest: number; targets: NodeId[] }[],
+  room: Map<NodeId, number>,
+  add: (from: NodeId, to: NodeId, vph: number) => void,
+): Map<NodeId, number> {
+  const EPS = 1e-9;
+  const remaining = new Map(rows.map((r) => [r.id, r.rest]));
+  const sent = new Map<string, number>();
+  const key = (from: NodeId, to: NodeId) => `${from}>${to}`;
+  const move = (from: NodeId, to: NodeId, v: number) => sent.set(key(from, to), (sent.get(key(from, to)) ?? 0) + v);
+
   for (let round = 0; round < ALLOCATION_ROUNDS; round++) {
-    const offers = typicalRows.map((r) => {
+    const offers = rows.map((r) => {
       const w = r.targets.map((to) => room.get(to)!);
       const sum = w.reduce((s, v) => s + v, 0);
       return w.map((v) => (sum > 0 ? (remaining.get(r.id)! * v) / sum : 0));
     });
     const offered = new Map<NodeId, number>();
-    typicalRows.forEach((r, i) => r.targets.forEach((to, j) => offered.set(to, (offered.get(to) ?? 0) + offers[i][j])));
+    rows.forEach((r, i) => r.targets.forEach((to, j) => offered.set(to, (offered.get(to) ?? 0) + offers[i][j])));
     const accept = new Map([...offered].map(([to, o]) => [to, o > 0 ? Math.min(1, room.get(to)! / o) : 0]));
     let moved = 0;
-    typicalRows.forEach((r, i) => r.targets.forEach((to, j) => {
+    rows.forEach((r, i) => r.targets.forEach((to, j) => {
       const v = offers[i][j] * accept.get(to)!;
       if (!(v > 0)) return;
-      add(r.id, to, v);
+      move(r.id, to, v);
       remaining.set(r.id, remaining.get(r.id)! - v);
       room.set(to, Math.max(0, room.get(to)! - v));
       moved += v;
     }));
-    if (moved < 1e-9) break;
+    if (moved < EPS) break;
   }
-  return [...trips.values()];
+
+  // Augmenting chains: entry -> exit -> (an entry already sending there) -> another exit ... -> exit with room.
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  for (const start of rows) {
+    while (remaining.get(start.id)! > EPS) {
+      const cameFrom = new Map<NodeId, { row: NodeId; prevExit: NodeId | null }>();
+      const seenRows = new Set([start.id]);
+      const queue: { row: NodeId; prevExit: NodeId | null }[] = [{ row: start.id, prevExit: null }];
+      let end: NodeId | null = null;
+      while (queue.length && end === null) {
+        const { row } = queue.shift()!;
+        for (const to of byId.get(row)!.targets) {
+          if (cameFrom.has(to)) continue;
+          cameFrom.set(to, { row, prevExit: null });
+          if (room.get(to)! > EPS) {
+            end = to;
+            break;
+          }
+          for (const other of rows) {
+            if (seenRows.has(other.id) || !((sent.get(key(other.id, to)) ?? 0) > EPS)) continue;
+            seenRows.add(other.id);
+            queue.push({ row: other.id, prevExit: to });
+            cameFrom.set(`row:${other.id}`, { row: other.id, prevExit: to });
+          }
+        }
+      }
+      if (end === null) break;
+      // Walk back to find the chain and its bottleneck.
+      const chain: { row: NodeId; to: NodeId; release: NodeId | null }[] = [];
+      let exit: NodeId = end;
+      for (;;) {
+        const { row } = cameFrom.get(exit)!;
+        const release = row === start.id ? null : cameFrom.get(`row:${row}`)!.prevExit;
+        chain.push({ row, to: exit, release });
+        if (release === null) break;
+        exit = release;
+      }
+      let amount = Math.min(remaining.get(start.id)!, room.get(end)!);
+      for (const c of chain) if (c.release !== null) amount = Math.min(amount, sent.get(key(c.row, c.release))!);
+      if (!(amount > EPS)) break;
+      for (const c of chain) {
+        move(c.row, c.to, amount);
+        if (c.release !== null) move(c.row, c.release, -amount);
+      }
+      remaining.set(start.id, remaining.get(start.id)! - amount);
+      room.set(end, room.get(end)! - amount);
+    }
+  }
+
+  for (const [k, v] of sent) {
+    const [from, to] = k.split(">");
+    add(from, to, v);
+  }
+  return remaining;
 }
 
 /** Nodes a driver can reach from a node, with banned turns and U-turns left out. */
