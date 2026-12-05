@@ -8,6 +8,10 @@ export interface Storage {
   exists(path: string): Promise<boolean>;
   writeJson(path: string, data: unknown): Promise<void>;
   readJson<T = unknown>(path: string): Promise<T | null>;
+  /** Writes only if nothing is at path yet. Resolves false when another write got there first. */
+  createJson(path: string, data: unknown): Promise<boolean>;
+  /** Paths of the objects whose path starts with prefix. */
+  list(prefix: string): Promise<string[]>;
   gsUri(path: string): string;
 }
 
@@ -37,6 +41,22 @@ export function createStorage(bucketName: string): Storage {
       if (!e) return null;
       const [buf] = await file.download();
       return JSON.parse(buf.toString("utf8"));
+    },
+    async createJson(path, data) {
+      try {
+        await bucket.file(path).save(JSON.stringify(data), {
+          contentType: "application/json",
+          preconditionOpts: { ifGenerationMatch: 0 },
+        });
+        return true;
+      } catch (err) {
+        if ((err as { code?: unknown }).code === 412) return false;
+        throw err;
+      }
+    },
+    async list(prefix) {
+      const [files] = await bucket.getFiles({ prefix });
+      return files.map((f) => f.name);
     },
     gsUri: (path) => `gs://${bucketName}/${path}`,
   };

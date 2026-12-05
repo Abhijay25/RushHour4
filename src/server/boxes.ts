@@ -6,13 +6,17 @@ import type { Demand, Link, LinkId, Network, NodeId } from "../sim/network";
 import type { rank, Score, score } from "../sim/scores";
 import type { selectLink } from "../sim/whereItGoes";
 import type { Storage } from "./storage";
+import type { Diagnosis, TurnCount } from "../shared/types";
+import { checkKey, checkPath, diagnosisPath, type StoredCheck } from "./checks";
+import { findReportEntries } from "./reports";
 import type { BoxSummary, Dropped, RawChange, RawSuggestion, Suggester } from "./suggest";
 
 export type SpeedSegment = { lat1: number; lng1: number; lat2: number; lng2: number; speedKmh: number };
 /** Observed speed per link, km/h. */
 export type LinkSpeeds = Record<LinkId, number>;
 
-export type UploadFinding = { uploadId: string; check: UploadCheck; note: string; place: string };
+/** turnCounts come from the upload's diagnosis, when it has one for its latest check. */
+export type UploadFinding = { uploadId: string; check: UploadCheck; note: string; place: string; turnCounts?: TurnCount[] };
 type UploadCheck = { ok: boolean; junctionType: string; problems: string[] };
 
 export type BoxDeps = {
@@ -200,8 +204,8 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     if (body.hour !== undefined && !(Number.isInteger(body.hour) && (body.hour as number) >= 0 && (body.hour as number) <= 23)) {
       return reply.code(400).send({ message: "hour must be a whole number from 0 to 23." });
     }
-    const uploadIds = body.uploadIds ?? [];
-    if (!Array.isArray(uploadIds) || uploadIds.length > MAX_UPLOADS || !uploadIds.every((u) => typeof u === "string" && ID.test(u))) {
+    const uploadIds = body.uploadIds;
+    if (uploadIds !== undefined && (!Array.isArray(uploadIds) || uploadIds.length > MAX_UPLOADS || !uploadIds.every((u) => typeof u === "string" && ID.test(u)))) {
       return reply.code(400).send({ message: `uploadIds must be a list of at most ${MAX_UPLOADS} upload ids.` });
     }
     const segmentsProblem = body.speedSegments === undefined ? null : speedSegmentsProblem(body.speedSegments);
@@ -223,9 +227,29 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
     const speeds = Object.keys(matched).length ? matched : null;
 
     const uploads: UploadFinding[] = [];
-    for (const uploadId of uploadIds as string[]) {
-      const saved = await storage.readJson<{ check: UploadCheck; note?: string; place?: string }>(`uploads/${uploadId}/check.json`);
-      if (saved) uploads.push({ uploadId, check: saved.check, note: saved.note ?? "", place: saved.place ?? "" });
+    try {
+      // No uploadIds: use the commuters' reports inside the box, newest first, each pinned to the check it was found by.
+      const picked: { uploadId: string; key?: string }[] =
+        (uploadIds as string[] | undefined)?.map((uploadId) => ({ uploadId })) ??
+        (await findReportEntries(storage, bbox, MAX_UPLOADS)).map((r) => ({ uploadId: r.uploadId, key: r.key }));
+      for (const { uploadId, key: foundKey } of picked) {
+        const saved = await storage.readJson<StoredCheck & { check: UploadCheck }>(checkPath(uploadId));
+        if (!saved) continue;
+        const key = checkKey(saved);
+        // Rechecked since it was found, possibly at a place outside the box.
+        if (foundKey !== undefined && key !== foundKey) continue;
+        const diagnosis = await storage.readJson<Diagnosis>(diagnosisPath(uploadId, key));
+        uploads.push({
+          uploadId,
+          check: saved.check,
+          note: saved.note ?? "",
+          place: saved.place ?? "",
+          ...(diagnosis ? { turnCounts: diagnosis.turnCounts } : {}),
+        });
+      }
+    } catch (err) {
+      req.log.error(err);
+      return reply.code(502).send(failed);
     }
 
     const estimated = await deps.estimateDemand(net, { hour, speeds, uploads });
@@ -247,7 +271,14 @@ export function registerBoxes(app: FastifyInstance, storage: Storage, deps: BoxD
       uploads,
     };
     await storage.writeJson(boxPath(id), box);
-    return { boxId: id, roads: toRoads(net, baseline), calibration: box.calibration, jams, totalVehHours: baseline.totalVehHours };
+    return {
+      boxId: id,
+      roads: toRoads(net, baseline),
+      calibration: box.calibration,
+      jams,
+      totalVehHours: baseline.totalVehHours,
+      uploadIds: uploads.map((u) => u.uploadId),
+    };
   });
 
   app.post<{ Params: { id: string }; Body: { residentNotes?: unknown } }>("/api/boxes/:id/suggest", async (req, reply) => {

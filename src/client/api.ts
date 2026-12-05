@@ -1,7 +1,7 @@
 // Browser side of the upload flow: talks to our server and Cloud Storage, and reports to the upload reducer.
 
 import { RetriesExhaustedError, uploadResumable } from "./resumableUpload";
-import { MAX_RETRIES, type Action, type UploadState } from "./uploadState";
+import { MAX_RETRIES, type Action, type PlacePin, type UploadState } from "./uploadState";
 import type { VoiceNote } from "./device/voiceRecorder";
 import { checkDuration, checkKeptRange, checkSize, checkVideoType, firstFailure } from "../shared/validation";
 import { toVideoCheck } from "../shared/videoCheck";
@@ -12,7 +12,7 @@ const SERVER_ERROR = "Something went wrong on our side.";
 const OFFLINE_ERROR = "We couldn't reach the server. Check your connection and try again.";
 
 type Dispatch = (a: Action) => void;
-type CheckArgs = { uploadId: string; startSec: number; endSec: number; note: string; place: string };
+type CheckArgs = { uploadId: string; startSec: number; endSec: number; note: string; place: string; placePin?: PlacePin };
 
 /** Our server answered, but with an error or an answer we can't use. */
 class ServerError extends Error {}
@@ -39,7 +39,12 @@ async function requestCheck(a: CheckArgs, dispatch: Dispatch, signal?: AbortSign
   try {
     const data = await postJson(
       `/api/uploads/${encodeURIComponent(a.uploadId)}/complete`,
-      { startSec: a.startSec, endSec: a.endSec, note: a.note, place: a.place },
+      {
+        startSec: a.startSec,
+        endSec: a.endSec,
+        note: a.note,
+        place: a.placePin ? { label: a.place, ...a.placePin } : a.place,
+      },
       signal,
     );
     const check = toVideoCheck(data.check);
@@ -143,7 +148,14 @@ export async function runUpload(args: {
 
   dispatch({ type: "uploaded", uploadId });
   await requestCheck(
-    { uploadId, startSec: state.trim.startSec, endSec: state.trim.endSec, note: state.note, place: state.place },
+    {
+      uploadId,
+      startSec: state.trim.startSec,
+      endSec: state.trim.endSec,
+      note: state.note,
+      place: state.place,
+      placePin: state.placePin,
+    },
     dispatch,
     signal,
   );
@@ -161,6 +173,7 @@ export async function retryCheck(args: {
   endSec: number;
   note: string;
   place: string;
+  placePin?: PlacePin;
   dispatch: (a: Action) => void;
   signal?: AbortSignal;
 }): Promise<void> {

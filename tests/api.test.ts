@@ -20,6 +20,8 @@ function fakeDeps(): Deps & { objects: Map<string, unknown> } {
       exists: vi.fn(async (path: string) => objects.has(path)),
       writeJson: vi.fn(async (path: string, data: unknown) => void objects.set(path, data)),
       readJson: vi.fn(async (path: string) => (objects.has(path) ? objects.get(path) : null)) as Deps["storage"]["readJson"],
+      createJson: vi.fn(async (p: string, d: unknown) => (objects.has(p) ? false : (objects.set(p, structuredClone(d)), true))),
+      list: vi.fn(async (prefix: string) => [...objects.keys()].filter((k) => k.startsWith(prefix))),
       gsUri: (path: string) => `gs://bucket/${path}`,
     },
     gemini: { checkVideo: vi.fn(async () => goodCheck) },
@@ -124,6 +126,41 @@ describe("POST /api/uploads/:id/complete", () => {
       voiceUri: `gs://bucket/uploads/${id}/voice.webm`,
       voiceMimeType: "audio/webm",
     });
+  });
+
+  it("saves a picked place's coordinates in check.json and gives Gemini its label", async () => {
+    const app = buildApp(deps);
+    const id = await createUpload(app);
+    deps.objects.set(`uploads/${id}/video.mp4`, "bytes");
+    const place = { label: "Clementi MRT Station", postal: "129588", lat: 1.3151, lng: 103.7652 };
+    const res = await app.inject({ method: "POST", url: `/api/uploads/${id}/complete`, payload: { startSec: 0, endSec: 60, place } });
+    expect(res.statusCode).toBe(200);
+    expect(deps.gemini.checkVideo).toHaveBeenCalledWith(expect.objectContaining({ place: "Clementi MRT Station" }));
+    expect(deps.objects.get(`uploads/${id}/check.json`)).toMatchObject({ place: "Clementi MRT Station", postal: "129588", lat: 1.3151, lng: 103.7652 });
+  });
+
+  it("saves typed text without coordinates", async () => {
+    const app = buildApp(deps);
+    const id = await createUpload(app);
+    deps.objects.set(`uploads/${id}/video.mp4`, "bytes");
+    await app.inject({ method: "POST", url: `/api/uploads/${id}/complete`, payload: { startSec: 0, endSec: 60, place: "near the MRT" } });
+    const saved = deps.objects.get(`uploads/${id}/check.json`) as Record<string, unknown>;
+    expect(saved.place).toBe("near the MRT");
+    expect(saved).not.toHaveProperty("lat");
+    expect(saved).not.toHaveProperty("postal");
+  });
+
+  it("rejects a picked place outside Singapore with 400 before asking Gemini", async () => {
+    const app = buildApp(deps);
+    const id = await createUpload(app);
+    deps.objects.set(`uploads/${id}/video.mp4`, "bytes");
+    const res = await app.inject({
+      method: "POST",
+      url: `/api/uploads/${id}/complete`,
+      payload: { startSec: 0, endSec: 60, place: { label: "Johor Bahru", lat: 1.49, lng: 103.76 } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(deps.gemini.checkVideo).not.toHaveBeenCalled();
   });
 
   it("skips a voice note that was announced but never uploaded", async () => {

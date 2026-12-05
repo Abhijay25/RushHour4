@@ -3,6 +3,7 @@ import { LIMITS } from "../../shared/validation";
 import type { VoiceNote } from "../device/voiceRecorder";
 import { MAX_RETRIES, type Action, type UploadState } from "../uploadState";
 import { clock, megabytes } from "./trim";
+import { PlaceField } from "./PlaceField";
 import { TrimSlider } from "./TrimSlider";
 import { VoiceRow } from "./VoiceRow";
 
@@ -209,21 +210,12 @@ export function ClipScreen({ s, dispatch, media, voice, onVoice, onUpload, onCan
           </span>
         </div>
 
-        <div className="field">
-          <label className="label" htmlFor="place">
-            Where is this junction?
-          </label>
-          <input
-            className="input"
-            id="place"
-            value={s.place}
-            placeholder="Road, junction or postal code"
-            autoComplete="off"
-            enterKeyHint="next"
-            onChange={(e) => dispatch({ type: "setPlace", place: e.currentTarget.value })}
-          />
-          <div className="hint">Planners find your report by this place. Optional.</div>
-        </div>
+        <PlaceField
+          value={s.place}
+          located={!!s.placePin}
+          onType={(place) => dispatch({ type: "setPlace", place })}
+          onPick={(p) => dispatch({ type: "pickPlace", ...p })}
+        />
 
         <TrimSlider
           durationSec={s.durationSec}
