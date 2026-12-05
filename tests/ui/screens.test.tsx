@@ -22,7 +22,7 @@ describe("trim slider", () => {
     expect(end().getAttribute("aria-valuetext")).toBe("3 minutes 29 seconds");
     fireEvent.keyDown(start(), { key: "ArrowRight", shiftKey: true });
     expect(start().getAttribute("aria-valuetext")).toBe("0 minutes 40 seconds");
-    expect(screen.getByText("0:40 to 3:29 (2:49)")).toBeTruthy();
+    expect(screen.getByText("0:40 to 3:29 · 2 min 49 s")).toBeTruthy();
   });
 
   it("keeps the handles at least 30 seconds apart", () => {
@@ -63,7 +63,8 @@ describe("rejected by the check", () => {
     expect(screen.getByText("The camera moves a lot.")).toBeTruthy();
     expect(screen.getByText("Rest the phone on the railing.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Upload anyway" }));
-    expect(title()).toBe("Looks good");
+    expect(title()).toBe("Clip checked");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe("Looks good");
     expect(screen.getByText("You chose to use this clip anyway. Results may be less accurate.")).toBeTruthy();
   });
 });
@@ -74,10 +75,10 @@ describe("one screen per state", () => {
     ["selected", { status: "selected", ...draft }, "Your clip"],
     ["uploading", { status: "uploading", percent: 62, retrying: false, failures: 0, ...draft }, "Uploading"],
     ["checking", { status: "checking", uploadId: "u1", ...draft }, "Checking"],
-    ["ready", { status: "ready", uploadId: "u1", check, ...draft }, "Looks good"],
+    ["ready", { status: "ready", uploadId: "u1", check, ...draft }, "Clip checked"],
     ["rejected locally", { status: "rejected", reason: "Too short to see the jam. Film at least 30 seconds.", canOverride: false }, "RushHour4"],
-    ["rejected by the check", { status: "rejected", reason: "Not a junction.", canOverride: true, uploadId: "u1" }, "This clip may not work"],
-    ["error", { status: "error", message: "x", retryable: true, uploaded: true, uploadId: "u1" }, "Something went wrong on our side."],
+    ["rejected by the check", { status: "rejected", reason: "Not a junction.", canOverride: true, uploadId: "u1" }, "Clip checked"],
+    ["error", { status: "error", message: "x", retryable: true, uploaded: true, uploadId: "u1" }, "Not finished"],
   ];
 
   it.each(cases)("%s", (_name, state, expected) => {

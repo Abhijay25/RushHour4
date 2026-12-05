@@ -1,6 +1,6 @@
 import { useRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { LIMITS } from "../../shared/validation";
-import { clock, moveHandle, pickHandle, spokenTime, type Handle, type Trim } from "./trim";
+import { clock, keptLength, moveHandle, pickHandle, spokenTime, type Handle, type Trim } from "./trim";
 
 type Props = {
   durationSec: number;
@@ -67,25 +67,27 @@ export function TrimSlider({ durationSec, trim, tooLong, onChange }: Props) {
         <span className="label" id="trim-l">
           Keep the part with the jam
         </span>
-        <b>
-          {clock(startSec)} to {clock(endSec)} ({clock(endSec - startSec)})
-        </b>
+        <span className="v">
+          {clock(startSec)} to {clock(endSec)} · {keptLength(endSec - startSec)}
+        </span>
       </div>
-      <div
-        className="trim"
-        role="group"
-        aria-labelledby="trim-l"
-        ref={track}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-      >
-        <div className="out" style={{ left: 0, width: pct(startSec) }} />
-        <div className="out" style={{ right: 0, width: `calc(100% - ${pct(endSec)})` } as CSSProperties} />
-        <div className={tooLong ? "keep bad" : "keep"} style={{ left: pct(startSec), width: pct(endSec - startSec) }} />
-        {handle("start", "Start", startSec, 0, endSec - LIMITS.minSec)}
-        {handle("end", "End", endSec, startSec + LIMITS.minSec, durationSec)}
+      <div className="trimwrap">
+        <div
+          className="trim"
+          role="group"
+          aria-labelledby="trim-l"
+          ref={track}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        >
+          <div className="out l" style={{ left: 0, width: pct(startSec) }} />
+          <div className="out r" style={{ right: 0, width: `calc(100% - ${pct(endSec)})` } as CSSProperties} />
+          <div className={tooLong ? "keep bad" : "keep"} style={{ left: pct(startSec), width: pct(endSec - startSec) }} />
+          {handle("start", "Start", startSec, 0, endSec - LIMITS.minSec)}
+          {handle("end", "End", endSec, startSec + LIMITS.minSec, durationSec)}
+        </div>
       </div>
       <div className="ticks">
         <span>0:00</span>
