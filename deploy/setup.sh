@@ -59,6 +59,12 @@ step "Letting the service account sign its own URLs (for /sample.mp4)"
 gcloud iam service-accounts add-iam-policy-binding "$SA" --project "$PROJECT" \
   --member "serviceAccount:${SA}" --role roles/iam.serviceAccountTokenCreator >/dev/null
 
+# deploy.sh builds with Cloud Build, which runs as the Compute Engine default service account.
+BUILD_SA="${BUILD_SA:-${PROJECT_NUMBER}-compute@developer.gserviceaccount.com}"
+step "Granting Cloud Run builder to the build service account ${BUILD_SA}"
+gcloud projects add-iam-policy-binding "$PROJECT" --member "serviceAccount:${BUILD_SA}" \
+  --role roles/run.builder --condition None >/dev/null
+
 if [[ -n "$SAMPLE_FILE" ]]; then
   step "Uploading sample video to gs://${BUCKET}/${SAMPLE_VIDEO_PATH}"
   gcloud storage cp "$SAMPLE_FILE" "gs://${BUCKET}/${SAMPLE_VIDEO_PATH}" --project "$PROJECT"
