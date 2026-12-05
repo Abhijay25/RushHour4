@@ -5,6 +5,7 @@ import type { AssignResult, assign } from "../sim/assign";
 import type { applyChange, BBox, Change, validateChange } from "../sim/changes";
 import type { Demand, Link, LinkId, Network, NodeId } from "../sim/network";
 import type { rank, Score, score } from "../sim/scores";
+import { rankJams } from "../sim/jams";
 import { linkDisplayName } from "../sim/osm";
 import type { selectLink } from "../sim/whereItGoes";
 import type { Storage } from "./storage";
@@ -55,7 +56,6 @@ type BoxRecord = {
 };
 
 const MAX_BOX_M = 2000;
-const JAM_VC = 0.9;
 const JAMS_TRACED = 5;
 const MAX_REFINE_ROUNDS = 2;
 const MAX_REFINED_PER_ROUND = 2;
@@ -123,10 +123,7 @@ function toRoads(net: Network, result: AssignResult): Roads {
  * fullness), and a link no trip pair uses is left out, so every jam listed has somewhere its traffic goes.
  */
 function findJams(deps: BoxDeps, net: Network, demand: Demand, result: AssignResult): Jam[] {
-  const jammed = net.links
-    .map((link) => ({ link, vc: round(linkVc(link, result), 2) }))
-    .filter((j) => j.vc >= JAM_VC)
-    .sort((a, b) => b.vc - a.vc);
+  const jammed = rankJams(net, result);
   const seen = new Set<string>();
   const jams: Jam[] = [];
   for (const { link, vc } of jammed) {

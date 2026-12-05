@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { assign } from "../../src/sim/assign";
 import { estimateDemand } from "../../src/sim/demand";
 import { freeTimeSec } from "../../src/sim/network";
+import { rankJams } from "../../src/sim/jams";
 import { networkFromOverpass, type OverpassJson } from "../../src/sim/osm";
 
 // Real roads around Clementi Ave 3 and Commonwealth Ave West, from Overpass on 2026-12-05.
@@ -33,5 +34,10 @@ describe("evening-peak baseline on real Clementi roads, without observed speeds"
     const freeFlowHours = net.links.reduce((s, l) => s + ((result.linkFlows[l.id] ?? 0) * freeTimeSec(l)) / 3600, 0);
     expect(result.totalVehHours).toBeGreaterThan(freeFlowHours);
     expect(result.totalVehHours).toBeLessThanOrEqual(2 * freeFlowHours);
+  });
+
+  it("leads the jams with a primary road or bigger, not a short side-street stub", () => {
+    const first = rankJams(net, result)[0];
+    expect(first.link.roadType).toMatch(/^(motorway|trunk|primary)$/);
   });
 });
