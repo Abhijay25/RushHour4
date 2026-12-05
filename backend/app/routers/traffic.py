@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from ..services.traffic import (
@@ -12,6 +14,23 @@ from ..services.traffic import (
 )
 
 router = APIRouter(prefix="/api/traffic", tags=["traffic"])
+_bootstrap_lock = asyncio.Lock()
+_bg_seed_started = False
+
+
+async def _background_seed_and_osm() -> None:
+    global _bg_seed_started
+    if _bg_seed_started:
+        return
+    _bg_seed_started = True
+    try:
+        await asyncio.to_thread(seed_diurnal_timeline_snapshots, 10)
+    except Exception:
+        pass
+    try:
+        await sync_full_singapore_osm()
+    except Exception:
+        pass
 
 
 @router.get("/snapshots")
@@ -68,6 +87,18 @@ async def get_heatmap(
 async def get_averaged_grid(
     snapshot_id: str | None = Query(default=None),
 ) -> Response:
+    # Auto-bootstrap an empty DuckDB on first load (e.g. fresh clone with .env)
+    if snapshot_id is None and not list_snapshots(limit=1):
+        async with _bootstrap_lock:
+            if not list_snapshots(limit=1):
+                try:
+                    await fetch_and_store_live_snapshot()
+                    asyncio.create_task(_background_seed_and_osm())
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Initial live traffic fetch failed: {exc}",
+                    ) from exc
     raw = get_averaged_grid_json_bytes(snapshot_id=snapshot_id)
     return Response(
         content=raw,
