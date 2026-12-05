@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import type { VideoCheck } from "../shared/types";
+import { parseCheck } from "../shared/videoCheck";
 
 export type CheckInput = {
   videoUri: string;
@@ -16,33 +17,7 @@ export interface Gemini {
   checkVideo(input: CheckInput): Promise<VideoCheck>;
 }
 
-/** Validates Gemini's JSON. Returns null if it is malformed or incomplete. */
-export function parseCheck(text: string): VideoCheck | null {
-  let v: unknown;
-  try {
-    v = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const c = v as Record<string, unknown>;
-  if (
-    typeof c !== "object" || c === null ||
-    typeof c.ok !== "boolean" ||
-    typeof c.junctionType !== "string" ||
-    typeof c.trafficVisible !== "boolean" ||
-    typeof c.cameraStable !== "boolean" ||
-    !Array.isArray(c.problems) || !c.problems.every((p) => typeof p === "string")
-  ) {
-    return null;
-  }
-  return {
-    ok: c.ok,
-    junctionType: c.junctionType,
-    trafficVisible: c.trafficVisible,
-    cameraStable: c.cameraStable,
-    problems: c.problems as string[],
-  };
-}
+export { parseCheck };
 
 const PROMPT = `You are checking a phone video before a traffic engineer studies why a road junction jams.
 Decide if the clip is usable. It is usable when it shows a road junction (or a merge/approach to one),

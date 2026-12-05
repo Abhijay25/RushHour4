@@ -34,6 +34,7 @@ export type Action =
   | { type: "startUpload" }
   | { type: "progress"; percent: number }
   | { type: "networkError" }
+  | { type: "uploadFailed"; message: string }
   | { type: "uploaded"; uploadId: string }
   | { type: "checked"; check: VideoCheck }
   | { type: "checkFailed"; message: string }
@@ -131,6 +132,8 @@ export function reduce(s: UploadState, a: Action): UploadState {
           }
           return { ...s, retrying: true, failures };
         }
+        case "uploadFailed":
+          return { ...draftOf(s), status: "error", message: a.message, retryable: true, uploaded: false };
         case "uploaded":
           return { ...draftOf(s), status: "checking", uploadId: a.uploadId };
         default:

@@ -96,6 +96,12 @@ describe("uploading", () => {
     expect(s).toMatchObject({ status: "error", retryable: true, uploaded: false });
   });
 
+  it("a server refusal moves straight to a retryable error with the server's message", () => {
+    const s = reduce(uploading(), { type: "uploadFailed", message: "That voice note is too long." });
+    expect(s).toMatchObject({ status: "error", message: "That voice note is too long.", retryable: true, uploaded: false });
+    expect(reduce(s, { type: "retry" })).toMatchObject({ status: "selected", video });
+  });
+
   it("upload done moves to checking", () => {
     const s = reduce(uploading(), { type: "uploaded", uploadId: "u1" });
     expect(s).toMatchObject({ status: "checking", uploadId: "u1" });
