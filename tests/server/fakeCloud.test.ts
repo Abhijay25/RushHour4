@@ -1,0 +1,124 @@
+import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Fastify, { type FastifyInstance } from "fastify";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createFakeGemini, createFakeStorage, registerFakeCloud, type FakeStorage } from "../../src/server/fakeCloud";
+
+let dir: string;
+let storage: FakeStorage;
+let app: FastifyInstance;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "fake-cloud-test-"));
+  storage = createFakeStorage(dir);
+  app = Fastify();
+  await app.register(registerFakeCloud(storage));
+});
+afterEach(async () => {
+  await app.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const put = (url: string, range: string, body?: Buffer) =>
+  app.inject({ method: "PUT", url, headers: { "content-range": range }, payload: body });
+
+describe("fake storage JSON", () => {
+  it("writes and reads JSON, and returns null for a missing object", async () => {
+    await storage.writeJson("uploads/a/meta.json", { x: 1 });
+    expect(await storage.readJson("uploads/a/meta.json")).toEqual({ x: 1 });
+    expect(await storage.exists("uploads/a/meta.json")).toBe(true);
+    expect(await storage.readJson("uploads/b/meta.json")).toBeNull();
+    expect(await storage.exists("uploads/b/meta.json")).toBe(false);
+  });
+
+  it("refuses paths that leave its folder", async () => {
+    await expect(storage.writeJson("../escape.json", {})).rejects.toThrow();
+  });
+});
+
+describe("fake resumable upload", () => {
+  it("accepts chunks with 308 and a Range header, then 200 when the last byte arrives", async () => {
+    const url = await storage.createUploadUrl("uploads/u1/video.mp4", "video/mp4", undefined);
+    expect(url).toMatch(/^\/fake-gcs\/upload\//);
+
+    const first = await put(url, "bytes 0-3/10", Buffer.from("abcd"));
+    expect(first.statusCode).toBe(308);
+    expect(first.headers.range).toBe("bytes=0-3");
+    expect(await storage.exists("uploads/u1/video.mp4")).toBe(false);
+
+    const last = await put(url, "bytes 4-9/10", Buffer.from("efghij"));
+    expect(last.statusCode).toBe(200);
+    expect(await storage.exists("uploads/u1/video.mp4")).toBe(true);
+  });
+
+  it("answers a status query with what it has, so the client can resume", async () => {
+    const url = await storage.createUploadUrl("uploads/u2/video.mp4", "video/mp4", undefined);
+    const empty = await put(url, "bytes */10");
+    expect(empty.statusCode).toBe(308);
+    expect(empty.headers.range).toBeUndefined();
+
+    await put(url, "bytes 0-3/10", Buffer.from("abcd"));
+    const partial = await put(url, "bytes */10");
+    expect(partial.statusCode).toBe(308);
+    expect(partial.headers.range).toBe("bytes=0-3");
+
+    await put(url, "bytes 4-9/10", Buffer.from("efghij"));
+    expect((await put(url, "bytes */10")).statusCode).toBe(200);
+  });
+
+  it("ignores a chunk that repeats bytes it already has and reports the real offset", async () => {
+    const url = await storage.createUploadUrl("uploads/u3/video.mp4", "video/mp4", undefined);
+    await put(url, "bytes 0-3/10", Buffer.from("abcd"));
+    const again = await put(url, "bytes 0-3/10", Buffer.from("abcd"));
+    expect(again.statusCode).toBe(308);
+    expect(again.headers.range).toBe("bytes=0-3");
+  });
+
+  it("accepts chunks bigger than Fastify's default 1 MB body limit", async () => {
+    const size = 8 * 1024 * 1024;
+    const url = await storage.createUploadUrl("uploads/u4/video.mp4", "video/mp4", undefined);
+    const res = await put(url, `bytes 0-${size - 1}/${size}`, Buffer.alloc(size));
+    expect(res.statusCode).toBe(200);
+  });
+
+  it("returns 404 for an unknown session", async () => {
+    expect((await put("/fake-gcs/upload/nope", "bytes */10")).statusCode).toBe(404);
+  });
+
+  it("rejects a missing or malformed Content-Range with 400", async () => {
+    const url = await storage.createUploadUrl("uploads/u5/video.mp4", "video/mp4", undefined);
+    expect((await put(url, "nonsense", Buffer.from("a"))).statusCode).toBe(400);
+  });
+});
+
+describe("fake read URL", () => {
+  it("serves the object with Range support", async () => {
+    await mkdir(join(dir, "samples"), { recursive: true });
+    await writeFile(join(dir, "samples/junction.mp4"), "0123456789");
+    const url = await storage.createReadUrl("samples/junction.mp4");
+    const res = await app.inject({ method: "GET", url, headers: { range: "bytes=2-5" } });
+    expect(res.statusCode).toBe(206);
+    expect(res.body).toBe("2345");
+  });
+});
+
+describe("fake Gemini", () => {
+  it("returns a usable check after the delay", async () => {
+    vi.useFakeTimers();
+    try {
+      const gemini = createFakeGemini(3000);
+      let done = false;
+      const p = gemini.checkVideo({ videoUri: "x", videoMimeType: "video/mp4", startSec: 0, endSec: 60 }).then((c) => {
+        done = true;
+        return c;
+      });
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await p).ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
