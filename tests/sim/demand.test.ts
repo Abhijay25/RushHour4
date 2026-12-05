@@ -52,22 +52,56 @@ describe("estimateDemand", () => {
     expect(total(rowsFrom(capped, "N"))).toBeCloseTo(1800, 6);
   });
 
-  it("uses 70% of capacity at peak hours and 35% otherwise when there is no speed", () => {
-    for (const [hour, share] of [[7, 0.7], [8, 0.7], [9, 0.35], [12, 0.35], [17, 0.7], [19, 0.7], [20, 0.35]]) {
-      expect(total(rowsFrom(estimateDemand(cross, { hour }), "W")), `hour ${hour}`).toBeCloseTo(3600 * share, 6);
+  it("uses a typical peak share of capacity by road type when there is no speed, and half of it off peak", () => {
+    const shares: [string | undefined, number][] = [
+      ["motorway", 0.7], ["trunk", 0.6], ["primary", 0.33], ["secondary", 0.25], ["tertiary", 0.2],
+      ["unclassified", 0.15], ["residential", 0.15], ["primary_link", 0.33], [undefined, 0.4],
+    ];
+    for (const [roadType, share] of shares) {
+      const net = { ...cross, links: cross.links.map((l) => (l.id === "W-J" ? { ...l, roadType } : l)) };
+      for (const [hour, factor] of [[7, 1], [8, 1], [9, 0.5], [12, 0.5], [17, 1], [19, 1], [20, 0.5]]) {
+        expect(total(rowsFrom(estimateDemand(net, { hour }), "W")), `${roadType} at ${hour}`).toBeCloseTo(3600 * share * factor, 6);
+      }
     }
   });
 
-  it("spreads an entry's flow over exits in proportion to exit capacity, never back out the same road", () => {
+  it("never sends traffic back out the road it came in on", () => {
     const d = estimateDemand(cross, { hour: 8 });
-    const fromW = rowsFrom(d, "W");
-    expect(fromW.map((r) => r.to).sort()).toEqual(["E", "N", "S"]);
-    // Exit capacities E 3600, N 1800, S 3600.
-    const vph = Object.fromEntries(fromW.map((r) => [r.to, r.vph]));
-    expect(vph.E).toBeCloseTo(2520 * 0.4, 6);
-    expect(vph.N).toBeCloseTo(2520 * 0.2, 6);
-    expect(vph.S).toBeCloseTo(2520 * 0.4, 6);
+    expect(rowsFrom(d, "W").map((r) => r.to).sort()).toEqual(["E", "N", "S"]);
     for (const r of d) expect(r.to, `${r.from} -> ${r.to}`).not.toBe(r.from);
+  });
+
+  // An expressway through the box with two side streets: X enters, M carries on, L1 and L2 are local exits.
+  const X = node("X", 1.315, 103.76);
+  const M = node("M", 1.315, 103.77);
+  const L1 = node("L1", 1.32, 103.765);
+  const L2 = node("L2", 1.31, 103.765);
+  const expressway = (entryType = "motorway"): Network => ({
+    nodes: [X, J, M, L1, L2],
+    links: [
+      road("X-J", X, J, { name: "Expressway", roadType: entryType, capacityPerLaneVph: 2000 }),
+      road("J-M", J, M, { name: "Expressway", roadType: "motorway", capacityPerLaneVph: 2000 }),
+      road("J-L1", J, L1, { name: "Lane One", roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 }),
+      road("J-L2", J, L2, { name: "Lane Two", roadType: "residential", lanes: 1, capacityPerLaneVph: 1200 }),
+    ],
+    bannedTurns: [], entries: ["X"], exits: ["L1", "L2", "M"],
+  });
+
+  it("keeps most expressway traffic on the expressway, and spreads the rest by what each exit typically carries", () => {
+    // 2800 in: 85% carries on to M (2380). M typically carries 2800, so 420 of it is left for other trips;
+    // L1 and L2 typically carry 180 each. The other 420 splits 420 : 180 : 180.
+    const vph = Object.fromEntries(estimateDemand(expressway(), { hour: 18 }).map((r) => [r.to, r.vph]));
+    expect(vph.M).toBeCloseTo(2380 + (420 * 420) / 780, 6);
+    expect(vph.L1).toBeCloseTo((420 * 180) / 780, 6);
+    expect(vph.L2).toBeCloseTo(vph.L1, 6);
+  });
+
+  it("sends an entry that only leads to small streets no more than those streets typically carry", () => {
+    // A secondary road (2 x 1800 x 0.25 = 900 at peak) whose only exits are two residential streets of 180.
+    const net = expressway("secondary");
+    const dead: Network = { ...net, links: net.links.filter((l) => l.id !== "J-M"), exits: ["L1", "L2"] };
+    const d = estimateDemand(dead, { hour: 18 });
+    expect(total(d)).toBeCloseTo(360, 6);
   });
 
   it("does not send traffic out the other carriageway of the road it came in on", () => {
@@ -204,14 +238,14 @@ describe("estimateDemand reachability", () => {
     expect(d.map((r) => `${r.from}>${r.to}`).sort()).toEqual(["a1>a2", "b1>b2"]);
     const result = assign(net, d);
     expect(result.unroutable).toEqual([]);
-    expect(result.linkFlows.a).toBeCloseTo(2520, 6);
+    expect(result.linkFlows.a).toBeCloseTo(1440, 6);
   });
 
   it("sends no trips to an exit only reachable through a banned turn", () => {
     const net: Network = { ...cross, bannedTurns: [{ from: "W-J", to: "J-N" }] };
     const fromW = rowsFrom(estimateDemand(net, { hour: 8 }), "W");
     expect(fromW.map((r) => r.to).sort()).toEqual(["E", "S"]);
-    expect(total(fromW)).toBeCloseTo(2520, 6);
+    expect(total(fromW)).toBeCloseTo(1440, 6);
     expect(assign(net, estimateDemand(net, { hour: 8 })).unroutable).toEqual([]);
   });
 });

@@ -4,8 +4,24 @@ import type { Demand, Link, LinkId, Network, NodeId, RoadNode } from "./network"
 import { bearingDeg, distanceM } from "./osm";
 
 export const JAM_DENSITY_PER_LANE_KM = 150;
-const PEAK_SHARE = 0.7;
-const OFF_PEAK_SHARE = 0.35;
+/**
+ * Typical evening-peak flow as a share of mid-block capacity, by road type. Expressways run near capacity.
+ * Arterials are held back by their traffic lights, which give a road about half the green, so they carry
+ * about a third of mid-block capacity. A residential street carries a few hundred cars an hour. Off peak
+ * is half of this.
+ */
+const PEAK_SHARE: Record<string, number> = {
+  motorway: 0.7, trunk: 0.6, primary: 0.33, secondary: 0.25, tertiary: 0.2, unclassified: 0.15, residential: 0.15,
+};
+const DEFAULT_PEAK_SHARE = 0.4;
+const OFF_PEAK_FACTOR = 0.5;
+/**
+ * Share of an entry's traffic that carries on along the same road (same name) when it can, by road type.
+ * Most expressway traffic passes through a small box; the rest spreads over exits by their capacity.
+ */
+const THROUGH_SHARE: Record<string, number> = { motorway: 0.85, trunk: 0.7, primary: 0.5, secondary: 0.4, tertiary: 0.3 };
+const FURNESS_ROUNDS = 20;
+const baseType = (l: Link) => l.roadType?.replace(/_link$/, "") ?? "";
 /** Entry and exit closer than this, on the same road, are the two sides of one road at the box edge. */
 const SAME_ROAD_M = 60;
 const MATCH_RADIUS_M = 30;
@@ -28,7 +44,10 @@ const isPeak = (hour: number) => (hour >= 7 && hour < 9) || (hour >= 17 && hour 
  */
 function entryFlowVph(link: Link, hour: number, speedKmh: number | undefined): number {
   const capacity = laneCapacity(link);
-  if (speedKmh === undefined) return capacity * (isPeak(hour) ? PEAK_SHARE : OFF_PEAK_SHARE);
+  if (speedKmh === undefined) {
+    const peak = PEAK_SHARE[baseType(link)] ?? DEFAULT_PEAK_SHARE;
+    return capacity * peak * (isPeak(hour) ? 1 : OFF_PEAK_FACTOR);
+  }
   const free = link.freeSpeedKmh;
   if (speedKmh < free / 2) return capacity;
   const density = Math.max(0, JAM_DENSITY_PER_LANE_KM * (1 - speedKmh / free));
@@ -42,13 +61,32 @@ function sameRoad(net: Network, entry: RoadNode, exit: RoadNode, entryLinks: Lin
     (a.osmWayId !== undefined && a.osmWayId === b.osmWayId) || (a.name !== undefined && a.name === b.name)));
 }
 
-/** Trips per hour from each entry to each exit, before calibration. */
+const typicalShare = (l: Link) => PEAK_SHARE[baseType(l)] ?? DEFAULT_PEAK_SHARE;
+
+/**
+ * Trips per hour from each entry to each exit, before calibration. Part of each entry's traffic carries on
+ * along the same road; the rest goes to the other exits in proportion to what each exit road typically
+ * carries, less the through traffic already headed there. So an expressway exit, already full of
+ * expressway traffic, does not draw every side street's trips.
+ */
 export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, number>; hour: number }): Demand {
   const nodes = new Map(net.nodes.map((n) => [n.id, n]));
   const outOf = (id: NodeId) => net.links.filter((l) => l.from === id);
   const into = (id: NodeId) => net.links.filter((l) => l.to === id);
   const exits = net.exits.map((id) => ({ node: nodes.get(id)!, links: into(id) })).filter((x) => x.node);
-  const demand: Demand = [];
+  const typical = new Map(exits.map((x) => [x.node.id, x.links.reduce((s, l) => s + laneCapacity(l) * typicalShare(l), 0)]));
+
+  type Plan = { id: NodeId; rest: number; targets: (typeof exits)[number][]; observed: boolean };
+  const plans: Plan[] = [];
+  const trips = new Map<string, Demand[number]>();
+  const add = (from: NodeId, to: NodeId, vph: number) => {
+    const key = `${from}>${to}`;
+    const row = trips.get(key) ?? { from, to, vph: 0 };
+    row.vph += vph;
+    trips.set(key, row);
+  };
+  const throughInto = new Map<NodeId, number>();
+
   for (const id of net.entries) {
     const entry = nodes.get(id);
     if (!entry) continue;
@@ -56,14 +94,48 @@ export function estimateDemand(net: Network, opts: { speedsKmh?: Record<LinkId, 
     const flow = links.reduce((s, l) => s + entryFlowVph(l, opts.hour, opts.speedsKmh?.[l.id]), 0);
     const reached = reachableNodes(net, id);
     const targets = exits.filter((x) => reached.has(x.node.id) && !sameRoad(net, entry, x.node, links, x.links));
-    const weights = targets.map((x) => x.links.reduce((s, l) => s + laneCapacity(l), 0));
-    const sum = weights.reduce((s, w) => s + w, 0);
-    if (flow <= 0 || sum <= 0) continue;
-    targets.forEach((x, i) => {
-      if (weights[i] > 0) demand.push({ from: id, to: x.node.id, vph: (flow * weights[i]) / sum });
-    });
+    if (flow <= 0 || targets.length === 0) continue;
+    const names = new Set(links.map((l) => l.name).filter(Boolean));
+    const through = targets.filter((x) => x.links.some((l) => l.name && names.has(l.name)));
+    const throughWeight = through.reduce((s, x) => s + typical.get(x.node.id)!, 0);
+    const share = throughWeight > 0 ? Math.max(0, ...links.map((l) => THROUGH_SHARE[baseType(l)] ?? 0)) : 0;
+    for (const x of through) {
+      const v = (flow * share * typical.get(x.node.id)!) / throughWeight;
+      add(id, x.node.id, v);
+      throughInto.set(x.node.id, (throughInto.get(x.node.id) ?? 0) + v);
+    }
+    const observed = links.some((l) => opts.speedsKmh?.[l.id] !== undefined);
+    plans.push({ id, rest: flow * (1 - share), targets, observed });
   }
-  return demand;
+
+  // The rest: each entry's trips over the exits it can reach, balanced (Furness) so each exit's total
+  // matches its residual typical flow, scaled to the trips there are.
+  const residual = new Map(exits.map((x) => [x.node.id, Math.max(0, typical.get(x.node.id)! - (throughInto.get(x.node.id) ?? 0))]));
+  // An entry whose road only leads to a few small exits cannot send more than those exits typically take.
+  // Only for a typical flow; an observed one stands.
+  for (const p of plans) {
+    if (!p.observed) p.rest = Math.min(p.rest, p.targets.reduce((s, x) => s + residual.get(x.node.id)!, 0));
+  }
+  const restTotal = plans.reduce((s, p) => s + p.rest, 0);
+  const residualTotal = [...residual.values()].reduce((s, v) => s + v, 0);
+  const target = (to: NodeId) => (residualTotal > 0 ? (residual.get(to)! * restTotal) / residualTotal : 1);
+  const factor = new Map(exits.map((x) => [x.node.id, 1]));
+  const rows = plans.filter((p) => p.rest > 0);
+  let table: number[][] = [];
+  for (let round = 0; round < FURNESS_ROUNDS; round++) {
+    table = rows.map(({ rest, targets }) => {
+      const w = targets.map((x) => target(x.node.id) * factor.get(x.node.id)!);
+      const sum = w.reduce((s, v) => s + v, 0);
+      return w.map((v) => (sum > 0 ? (rest * v) / sum : 0));
+    });
+    const got = new Map<NodeId, number>();
+    rows.forEach((p, i) => p.targets.forEach((x, j) => got.set(x.node.id, (got.get(x.node.id) ?? 0) + table[i][j])));
+    for (const [to, g] of got) if (g > 0) factor.set(to, factor.get(to)! * (target(to) / g));
+  }
+  rows.forEach((p, i) => p.targets.forEach((x, j) => {
+    if (table[i][j] > 0) add(p.id, x.node.id, table[i][j]);
+  }));
+  return [...trips.values()];
 }
 
 /** Nodes a driver can reach from a node, with banned turns and U-turns left out. */
