@@ -196,7 +196,7 @@ export function ClipScreen({ s, dispatch, media, voice, onVoice, onUpload, onCan
 
         <PlaceField
           value={s.place}
-          located={!!s.placeLatLng}
+          located={!!s.placePin}
           onType={(place) => dispatch({ type: "setPlace", place })}
           onPick={(p) => dispatch({ type: "pickPlace", ...p })}
         />

@@ -106,7 +106,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
     durationSec?: number;
     note?: string;
     place?: string;
-    placeLatLng?: { lat: number; lng: number };
+    placePin?: { postal: string; lat: number; lng: number };
   };
 
   const check = (id: number, uploadId: string, s: CheckInput) => {
@@ -119,7 +119,7 @@ export function App({ initial = initialState }: { initial?: UploadState }) {
       endSec: s.trim?.endSec ?? s.durationSec ?? 0,
       note: s.note ?? "",
       place: s.place ?? "",
-      placeLatLng: s.placeLatLng,
+      placePin: s.placePin,
       dispatch,
       signal: controller.signal,
     }).catch(() => {

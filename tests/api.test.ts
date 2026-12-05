@@ -131,11 +131,11 @@ describe("POST /api/uploads/:id/complete", () => {
     const app = buildApp(deps);
     const id = await createUpload(app);
     deps.objects.set(`uploads/${id}/video.mp4`, "bytes");
-    const place = { label: "Clementi MRT Station", lat: 1.3151, lng: 103.7652 };
+    const place = { label: "Clementi MRT Station", postal: "129588", lat: 1.3151, lng: 103.7652 };
     const res = await app.inject({ method: "POST", url: `/api/uploads/${id}/complete`, payload: { startSec: 0, endSec: 60, place } });
     expect(res.statusCode).toBe(200);
     expect(deps.gemini.checkVideo).toHaveBeenCalledWith(expect.objectContaining({ place: "Clementi MRT Station" }));
-    expect(deps.objects.get(`uploads/${id}/check.json`)).toMatchObject({ place: "Clementi MRT Station", lat: 1.3151, lng: 103.7652 });
+    expect(deps.objects.get(`uploads/${id}/check.json`)).toMatchObject({ place: "Clementi MRT Station", postal: "129588", lat: 1.3151, lng: 103.7652 });
   });
 
   it("saves typed text without coordinates", async () => {
@@ -146,6 +146,7 @@ describe("POST /api/uploads/:id/complete", () => {
     const saved = deps.objects.get(`uploads/${id}/check.json`) as Record<string, unknown>;
     expect(saved.place).toBe("near the MRT");
     expect(saved).not.toHaveProperty("lat");
+    expect(saved).not.toHaveProperty("postal");
   });
 
   it("rejects a picked place outside Singapore with 400 before asking Gemini", async () => {

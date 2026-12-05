@@ -1,9 +1,10 @@
 // Address suggestions and the phone's location for the place field.
 
-export type Place = { label: string; lat: number; lng: number };
+/** postal is "" for places without one (roads, junctions, the phone's location). */
+export type Place = { label: string; postal: string; lat: number; lng: number };
 
-export const MIN_QUERY_CHARS = 3;
-export const SEARCH_DEBOUNCE_MS = 300;
+export const MIN_QUERY_CHARS = 2;
+export const SEARCH_DEBOUNCE_MS = 250;
 const LOCATE_TIMEOUT_MS = 10_000;
 
 /** Same rough box as the server, so a location it would refuse is never sent. */
@@ -13,7 +14,7 @@ export const shouldSearch = (text: string) => text.trim().length >= MIN_QUERY_CH
 
 const isPlace = (v: unknown): v is Place => {
   const p = v as Place;
-  return typeof p === "object" && p !== null && typeof p.label === "string" && Number.isFinite(p.lat) && Number.isFinite(p.lng);
+  return typeof p === "object" && p !== null && typeof p.label === "string" && typeof p.postal === "string" && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 };
 
 /** Suggestions for the text, or [] when the lookup fails: the typed text still works as a place. */

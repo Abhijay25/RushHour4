@@ -97,7 +97,7 @@ export function PlaceField({ value, located, onType, onPick }: {
     const r = await locate();
     if (!mounted.current) return;
     setFinding(false);
-    if (r.ok) onPick({ label: MY_LOCATION, lat: r.lat, lng: r.lng });
+    if (r.ok) onPick({ label: MY_LOCATION, postal: "", lat: r.lat, lng: r.lng });
     else setLocateError(LOCATE_MESSAGES[r.reason]);
   };
 

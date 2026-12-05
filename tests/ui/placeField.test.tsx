@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { locate, type Place } from "../../src/client/places";
 import { PlaceField } from "../../src/client/ui/PlaceField";
 
-const MRT: Place = { label: "CLEMENTI MRT STATION", lat: 1.315, lng: 103.765 };
-const MALL: Place = { label: "THE CLEMENTI MALL", lat: 1.3149, lng: 103.7642 };
+const MRT: Place = { label: "Clementi MRT Station", postal: "129588", lat: 1.315, lng: 103.765 };
+const MALL: Place = { label: "Clementi Avenue 3 / Commonwealth Avenue West", postal: "", lat: 1.3149, lng: 103.7642 };
 
 /** Answers /api/places per query; a query mapped to a promise answers when the test resolves it. */
 function server(answers: Record<string, Place[] | Promise<Place[]> | "fail">) {
@@ -43,7 +43,7 @@ function Harness({ onPick = () => {} }: { onPick?: (p: Place) => void }) {
 const input = () => screen.getByRole("combobox") as HTMLInputElement;
 const options = () => screen.queryAllByRole("option").map((o) => o.textContent);
 const typeText = (t: string) => fireEvent.change(input(), { target: { value: t } });
-const settle = async (ms = 300) => {
+const settle = async (ms = 250) => {
   await act(async () => {
     await vi.advanceTimersByTimeAsync(ms);
   });
@@ -63,17 +63,17 @@ afterEach(() => {
 });
 
 describe("place suggestions", () => {
-  it("asks once, 300 ms after the last keystroke, and only from 3 characters", async () => {
+  it("asks once, 250 ms after the last keystroke, and only from 2 characters", async () => {
     const fetch = server({ clem: [MRT, MALL] });
     render(<Harness />);
-    typeText("cl");
+    typeText("c");
     await settle(1000);
     expect(fetch).not.toHaveBeenCalled();
 
-    typeText("cle");
+    typeText("cl");
     await settle(100);
     typeText("clem");
-    await settle(299);
+    await settle(249);
     expect(fetch).not.toHaveBeenCalled();
     await settle(1);
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -159,7 +159,7 @@ describe("place suggestions", () => {
     typeText("clem");
     await settle();
     typeText("clementi");
-    await settle(300);
+    await settle();
     fireEvent.pointerDown(screen.getByText(MRT.label));
     await act(async () => slow([MALL]));
     expect(options()).toEqual([]);
@@ -172,7 +172,7 @@ describe("use my location", () => {
     const onPick = vi.fn();
     render(<Harness onPick={onPick} />);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Use my location" })));
-    expect(onPick).toHaveBeenCalledWith({ label: "My location", lat: 1.315, lng: 103.765 });
+    expect(onPick).toHaveBeenCalledWith({ label: "My location", postal: "", lat: 1.315, lng: 103.765 });
     expect(screen.getByText("Location added")).toBeTruthy();
   });
 

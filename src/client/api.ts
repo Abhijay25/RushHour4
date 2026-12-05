@@ -1,7 +1,7 @@
 // Browser side of the upload flow: talks to our server and Cloud Storage, and reports to the upload reducer.
 
 import { RetriesExhaustedError, uploadResumable } from "./resumableUpload";
-import { MAX_RETRIES, type Action, type LatLng, type UploadState } from "./uploadState";
+import { MAX_RETRIES, type Action, type PlacePin, type UploadState } from "./uploadState";
 import type { VoiceNote } from "./device/voiceRecorder";
 import { checkDuration, checkKeptRange, checkSize, checkVideoType, firstFailure } from "../shared/validation";
 import { toVideoCheck } from "../shared/videoCheck";
@@ -12,7 +12,7 @@ const SERVER_ERROR = "Something went wrong on our side.";
 const OFFLINE_ERROR = "We couldn't reach the server. Check your connection and try again.";
 
 type Dispatch = (a: Action) => void;
-type CheckArgs = { uploadId: string; startSec: number; endSec: number; note: string; place: string; placeLatLng?: LatLng };
+type CheckArgs = { uploadId: string; startSec: number; endSec: number; note: string; place: string; placePin?: PlacePin };
 
 /** Our server answered, but with an error or an answer we can't use. */
 class ServerError extends Error {}
@@ -43,7 +43,7 @@ async function requestCheck(a: CheckArgs, dispatch: Dispatch, signal?: AbortSign
         startSec: a.startSec,
         endSec: a.endSec,
         note: a.note,
-        place: a.placeLatLng ? { label: a.place, ...a.placeLatLng } : a.place,
+        place: a.placePin ? { label: a.place, ...a.placePin } : a.place,
       },
       signal,
     );
@@ -154,7 +154,7 @@ export async function runUpload(args: {
       endSec: state.trim.endSec,
       note: state.note,
       place: state.place,
-      placeLatLng: state.placeLatLng,
+      placePin: state.placePin,
     },
     dispatch,
     signal,
@@ -173,7 +173,7 @@ export async function retryCheck(args: {
   endSec: number;
   note: string;
   place: string;
-  placeLatLng?: LatLng;
+  placePin?: PlacePin;
   dispatch: (a: Action) => void;
   signal?: AbortSignal;
 }): Promise<void> {

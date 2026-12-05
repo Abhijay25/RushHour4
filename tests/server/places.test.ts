@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildApp, type Deps } from "../../src/server/app";
-import { createFakePlaceSearch, createPlaceSearch, parseGivenPlace, toPlaces, type PlaceSearch } from "../../src/server/places";
+import { createFakePlaceSearch, createPlaceSearch, parseGivenPlace, titleCase, toPlaces, type PlaceSearch } from "../../src/server/places";
 
 const oneMap = (results: object[]) => ({ found: results.length, totalNumPages: 1, pageNum: 1, results });
 const clementiMrt = {
   SEARCHVAL: "CLEMENTI MRT STATION (EW23)",
   ADDRESS: "3155 COMMONWEALTH AVENUE WEST CLEMENTI MRT STATION SINGAPORE 129588",
+  POSTAL: "129588",
   LATITUDE: "1.31514",
   LONGITUDE: "103.76525",
 };
@@ -31,10 +32,23 @@ function app(places?: PlaceSearch) {
 }
 
 describe("toPlaces (OneMap answer)", () => {
-  it("turns OneMap's string coordinates into numbers, labelled with the address", () => {
+  it("turns OneMap's string coordinates into numbers, labelled with the address in title case, with the postal code", () => {
     expect(toPlaces(oneMap([clementiMrt]))).toEqual([
-      { label: "3155 COMMONWEALTH AVENUE WEST CLEMENTI MRT STATION SINGAPORE 129588", lat: 1.31514, lng: 103.76525 },
+      { label: "3155 Commonwealth Avenue West Clementi MRT Station Singapore 129588", postal: "129588", lat: 1.31514, lng: 103.76525 },
     ]);
+  });
+
+  it("gives an empty postal code when OneMap has none", () => {
+    expect(toPlaces(oneMap([{ ...clementiMrt, ADDRESS: "CLEMENTI AVENUE 3", POSTAL: "NIL" }]))[0].postal).toBe("");
+  });
+
+  it.each([
+    ["CLEMENTI AVENUE 3 / COMMONWEALTH AVENUE WEST", "Clementi Avenue 3 / Commonwealth Avenue West"],
+    ["BLK 431 CLEMENTI AVENUE 3", "Blk 431 Clementi Avenue 3"],
+    ["JURONG EAST MRT STATION (EW24 / NS1)", "Jurong East MRT Station (EW24 / NS1)"],
+    ["ST. ANDREW'S CATHEDRAL", "St. Andrew's Cathedral"],
+  ])("title-cases %s", (raw, label) => {
+    expect(titleCase(raw)).toBe(label);
   });
 
   it("keeps at most 5, drops repeats, results outside Singapore and results without coordinates", () => {
@@ -45,7 +59,7 @@ describe("toPlaces (OneMap answer)", () => {
       { ...clementiMrt, ADDRESS: "NO COORDS", LATITUDE: "NIL" },
     ];
     const places = toPlaces(oneMap([...odd, ...many]));
-    expect(places.map((p) => p.label)).toEqual(["BLK 0", "BLK 1", "BLK 2", "BLK 3", "BLK 4"]);
+    expect(places.map((p) => p.label)).toEqual(["Blk 0", "Blk 1", "Blk 2", "Blk 3", "Blk 4"]);
   });
 
   it("throws when the answer has no results list", () => {
@@ -88,13 +102,15 @@ describe("createPlaceSearch", () => {
 });
 
 describe("GET /api/places", () => {
-  it("returns up to 5 places as {label, lat, lng}", async () => {
+  it("returns up to 5 places as {label, postal, lat, lng}", async () => {
     const res = await app(createPlaceSearch({ fetch: okFetch(oneMap([clementiMrt])) })).inject({ method: "GET", url: "/api/places?q=clementi" });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ places: [{ label: clementiMrt.ADDRESS, lat: 1.31514, lng: 103.76525 }] });
+    expect(res.json()).toEqual({
+      places: [{ label: "3155 Commonwealth Avenue West Clementi MRT Station Singapore 129588", postal: "129588", lat: 1.31514, lng: 103.76525 }],
+    });
   });
 
-  it.each([["missing", ""], ["two characters", "?q=ab"], ["spaces only", "?q=%20%20%20%20"]])("returns 400 when the query is %s", async (_l, qs) => {
+  it.each([["missing", ""], ["one character", "?q=a"], ["spaces only", "?q=%20%20%20%20"]])("returns 400 when the query is %s", async (_l, qs) => {
     const search = { search: vi.fn() };
     const res = await app(search).inject({ method: "GET", url: `/api/places${qs}` });
     expect(res.statusCode).toBe(400);
@@ -109,10 +125,10 @@ describe("GET /api/places", () => {
   });
 
   it("FAKE_CLOUD answers with Clementi places without the network", async () => {
-    const res = await app(createFakePlaceSearch()).inject({ method: "GET", url: "/api/places?q=anything" });
-    const places = res.json().places as { label: string; lat: number; lng: number }[];
+    const res = await app(createFakePlaceSearch()).inject({ method: "GET", url: "/api/places?q=cl" });
+    const places = res.json().places as { label: string; postal: string; lat: number; lng: number }[];
     expect(places.length).toBeGreaterThan(0);
-    expect(places.every((p) => p.label.includes("CLEMENTI") && p.lat > 1.3 && p.lng > 103.7)).toBe(true);
+    expect(places.every((p) => p.label.includes("Clementi") && typeof p.postal === "string" && p.lat > 1.3 && p.lng > 103.7)).toBe(true);
   });
 });
 
@@ -123,11 +139,13 @@ describe("parseGivenPlace", () => {
     expect(parseGivenPlace(undefined)).toEqual({ ok: true, place: { label: "" } });
   });
 
-  it("accepts a picked place inside Singapore", () => {
-    expect(parseGivenPlace({ label: "Clementi MRT", lat: 1.315, lng: 103.765 })).toEqual({
+  it("accepts a picked place inside Singapore, with or without a postal code", () => {
+    expect(parseGivenPlace({ label: "Clementi MRT", postal: "129588", lat: 1.315, lng: 103.765 })).toEqual({
       ok: true,
-      place: { label: "Clementi MRT", lat: 1.315, lng: 103.765 },
+      place: { label: "Clementi MRT", postal: "129588", lat: 1.315, lng: 103.765 },
     });
+    expect(parseGivenPlace({ label: "Clementi Ave 3", postal: "", lat: 1.315, lng: 103.765 })).toMatchObject({ ok: true, place: { postal: "" } });
+    expect(parseGivenPlace({ label: "My location", lat: 1.315, lng: 103.765 })).toMatchObject({ ok: true, place: { postal: "" } });
   });
 
   it.each([
@@ -135,6 +153,8 @@ describe("parseGivenPlace", () => {
     ["west of Singapore", { label: "x", lat: 1.3, lng: 103.5 }],
     ["lat as text", { label: "x", lat: "1.3", lng: 103.76 }],
     ["no label", { lat: 1.3, lng: 103.76 }],
+    ["a postal code that isn't 6 digits", { label: "x", postal: "12345", lat: 1.3, lng: 103.76 }],
+    ["a postal code as a number", { label: "x", postal: 129588, lat: 1.3, lng: 103.76 }],
     ["a number", 42],
     ["a list", [1.3, 103.76]],
   ])("rejects %s", (_l, raw) => {

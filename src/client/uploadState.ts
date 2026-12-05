@@ -3,7 +3,8 @@ import type { VideoCheck, VideoMeta, VoiceMeta } from "../shared/types";
 
 export const MAX_RETRIES = 3;
 
-export type LatLng = { lat: number; lng: number };
+/** Where a picked place is: its coordinates and postal code ("" when it has none). */
+export type PlacePin = { postal: string; lat: number; lng: number };
 
 type Draft = {
   video: VideoMeta;
@@ -13,7 +14,7 @@ type Draft = {
   note: string;
   place: string;
   /** Set when the place was picked from the suggestions or the phone's location; typing clears it. */
-  placeLatLng?: LatLng;
+  placePin?: PlacePin;
   voice?: VoiceMeta;
   /** Set when the video is already stored (the sample), so there is nothing to upload. */
   uploadId?: string;
@@ -34,7 +35,7 @@ export type Action =
   | { type: "setTrim"; startSec: number; endSec: number }
   | { type: "setNote"; note: string }
   | { type: "setPlace"; place: string }
-  | { type: "pickPlace"; label: string; lat: number; lng: number }
+  | { type: "pickPlace"; label: string; postal: string; lat: number; lng: number }
   | { type: "setVoice"; voice: VoiceMeta | undefined }
   | { type: "startUpload" }
   | { type: "progress"; percent: number }
@@ -53,8 +54,8 @@ export const initialState: UploadState = { status: "idle" };
 
 function draftOf(s: UploadState): Partial<Draft> {
   if (s.status === "idle") return {};
-  const { video, durationSec, trim, note, place, placeLatLng, voice } = s as Partial<Draft>;
-  return { video, durationSec, trim, note, place, placeLatLng, voice };
+  const { video, durationSec, trim, note, place, placePin, voice } = s as Partial<Draft>;
+  return { video, durationSec, trim, note, place, placePin, voice };
 }
 
 export function reduce(s: UploadState, a: Action): UploadState {
@@ -108,9 +109,9 @@ export function reduce(s: UploadState, a: Action): UploadState {
         case "setNote":
           return { ...s, note: a.note.slice(0, LIMITS.maxNoteChars) };
         case "setPlace":
-          return { ...s, place: a.place.slice(0, 200), placeLatLng: undefined };
+          return { ...s, place: a.place.slice(0, 200), placePin: undefined };
         case "pickPlace":
-          return { ...s, place: a.label.slice(0, 200), placeLatLng: { lat: a.lat, lng: a.lng } };
+          return { ...s, place: a.label.slice(0, 200), placePin: { postal: a.postal, lat: a.lat, lng: a.lng } };
         case "setVoice":
           return { ...s, voice: a.voice };
         case "startUpload":

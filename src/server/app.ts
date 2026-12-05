@@ -127,7 +127,8 @@ export function buildApp(deps: Deps) {
     const hasVoice = meta.voicePath ? await deps.storage.exists(meta.voicePath) : false;
     const note = typeof req.body.note === "string" ? req.body.note.slice(0, LIMITS.maxNoteChars).trim() : "";
     const place = given.place.label;
-    const location = given.place.lat !== undefined ? { lat: given.place.lat, lng: given.place.lng } : {};
+    const { postal, lat, lng } = given.place;
+    const location = lat !== undefined ? { postal, lat, lng } : {};
 
     try {
       const check = await deps.gemini.checkVideo({

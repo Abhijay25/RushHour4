@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
-/** What uploads/{id}/check.json holds besides the check itself. lat and lng are set when the commuter picked a place. */
-export type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string; lat?: number; lng?: number };
+/** What uploads/{id}/check.json holds besides the check itself. postal, lat and lng are set when the commuter picked a place. */
+export type StoredCheck = { startSec: number; endSec: number; note?: string; place?: string; postal?: string; lat?: number; lng?: number };
 
 export const checkPath = (id: string) => `uploads/${id}/check.json`;
 

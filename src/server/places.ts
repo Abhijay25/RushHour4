@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 
-export type Place = { label: string; lat: number; lng: number };
+/** postal is the 6-digit postal code, or "" when the place has none (a road or a junction). */
+export type Place = { label: string; postal: string; lat: number; lng: number };
 
 export interface PlaceSearch {
   search(query: string): Promise<Place[]>;
@@ -13,7 +14,7 @@ export const inSingapore = (lat: number, lng: number) =>
   Number.isFinite(lat) && Number.isFinite(lng) &&
   lat >= SINGAPORE.minLat && lat <= SINGAPORE.maxLat && lng >= SINGAPORE.minLng && lng <= SINGAPORE.maxLng;
 
-export const MIN_QUERY_CHARS = 3;
+export const MIN_QUERY_CHARS = 2;
 const MAX_QUERY_CHARS = 100;
 const MAX_RESULTS = 5;
 const MAX_CACHED = 500;
@@ -22,7 +23,19 @@ const ONEMAP_SEARCH = "https://www.onemap.gov.sg/api/common/elastic/search";
 type Fetch = typeof fetch;
 
 /** OneMap's answer, trimmed to what we use. Coordinates come as strings. */
-type OneMapResult = { ADDRESS?: unknown; SEARCHVAL?: unknown; LATITUDE?: unknown; LONGITUDE?: unknown };
+type OneMapResult = { ADDRESS?: unknown; SEARCHVAL?: unknown; POSTAL?: unknown; LATITUDE?: unknown; LONGITUDE?: unknown };
+
+/** Short forms that stay in capitals when OneMap's capitals are title-cased. */
+const ACRONYMS = new Set(["MRT", "LRT", "HDB", "NTU", "NUS", "SMU", "SIT", "ITE", "CTE", "PIE", "AYE", "BKE", "ECP", "KJE", "KPE", "MCE", "SLE", "TPE", "NSC"]);
+
+/** "3155 COMMONWEALTH AVENUE WEST CLEMENTI MRT STATION" -> "3155 Commonwealth Avenue West Clementi MRT Station" */
+export function titleCase(text: string): string {
+  return text.toLowerCase().replace(/[a-z0-9']+/g, (w) => {
+    const upper = w.toUpperCase();
+    if (ACRONYMS.has(upper) || /\d/.test(w)) return upper;
+    return w[0].toUpperCase() + w.slice(1);
+  });
+}
 
 export function toPlaces(body: unknown): Place[] {
   const results = (body as { results?: unknown })?.results;
@@ -30,12 +43,14 @@ export function toPlaces(body: unknown): Place[] {
   const places: Place[] = [];
   const seen = new Set<string>();
   for (const r of results as OneMapResult[]) {
-    const label = typeof r?.ADDRESS === "string" && r.ADDRESS.trim() ? r.ADDRESS.trim() : typeof r?.SEARCHVAL === "string" ? r.SEARCHVAL.trim() : "";
+    const raw = typeof r?.ADDRESS === "string" && r.ADDRESS.trim() ? r.ADDRESS.trim() : typeof r?.SEARCHVAL === "string" ? r.SEARCHVAL.trim() : "";
+    const label = titleCase(raw);
+    const postal = typeof r?.POSTAL === "string" && /^\d{6}$/.test(r.POSTAL) ? r.POSTAL : "";
     const lat = Number(r?.LATITUDE);
     const lng = Number(r?.LONGITUDE);
     if (!label || seen.has(label) || !inSingapore(lat, lng)) continue;
     seen.add(label);
-    places.push({ label, lat, lng });
+    places.push({ label, postal, lat, lng });
     if (places.length === MAX_RESULTS) break;
   }
   return places;
@@ -62,10 +77,10 @@ export function createPlaceSearch(opts: { fetch: Fetch; timeoutMs?: number }): P
 }
 
 const CANNED: Place[] = [
-  { label: "3155 COMMONWEALTH AVENUE WEST CLEMENTI MRT STATION SINGAPORE 129588", lat: 1.3151, lng: 103.7652 },
-  { label: "CLEMENTI AVENUE 3 / COMMONWEALTH AVENUE WEST", lat: 1.3139, lng: 103.7647 },
-  { label: "3155 COMMONWEALTH AVENUE WEST THE CLEMENTI MALL SINGAPORE 129588", lat: 1.3149, lng: 103.7642 },
-  { label: "CLEMENTI AVENUE 2 / CLEMENTI ROAD", lat: 1.3178, lng: 103.7699 },
+  { label: "3155 Commonwealth Avenue West Clementi MRT Station Singapore 129588", postal: "129588", lat: 1.3151, lng: 103.7652 },
+  { label: "Clementi Avenue 3 / Commonwealth Avenue West", postal: "", lat: 1.3139, lng: 103.7647 },
+  { label: "3155 Commonwealth Avenue West The Clementi Mall Singapore 129588", postal: "129588", lat: 1.3149, lng: 103.7642 },
+  { label: "Clementi Avenue 2 / Clementi Road", postal: "", lat: 1.3178, lng: 103.7699 },
 ];
 
 /** For FAKE_CLOUD: a few Clementi places, no network. */
@@ -87,17 +102,19 @@ export function registerPlaces(app: FastifyInstance, places: PlaceSearch) {
   });
 }
 
-export type GivenPlace = { label: string; lat?: number; lng?: number };
+export type GivenPlace = { label: string; postal?: string; lat?: number; lng?: number };
 
-/** The place the commuter gave to /complete: typed text, or a picked place with coordinates. */
+/** The place the commuter gave to /complete: typed text, or a picked place {label, postal, lat, lng}. */
 export function parseGivenPlace(raw: unknown): { ok: true; place: GivenPlace } | { ok: false; message: string } {
   if (raw === undefined || raw === null) return { ok: true, place: { label: "" } };
   if (typeof raw === "string") return { ok: true, place: { label: raw.slice(0, 200).trim() } };
-  if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, message: "place must be text or {label, lat, lng}." };
-  const { label, lat, lng } = raw as Record<string, unknown>;
-  if (typeof label !== "string" || typeof lat !== "number" || typeof lng !== "number") {
-    return { ok: false, message: "place must be text or {label, lat, lng}." };
+  const shape = "place must be text or {label, postal, lat, lng}.";
+  if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, message: shape };
+  const { label, postal, lat, lng } = raw as Record<string, unknown>;
+  if (typeof label !== "string" || typeof lat !== "number" || typeof lng !== "number") return { ok: false, message: shape };
+  if (postal !== undefined && !(typeof postal === "string" && /^(\d{6})?$/.test(postal))) {
+    return { ok: false, message: "postal must be a 6-digit postal code or empty." };
   }
   if (!inSingapore(lat, lng)) return { ok: false, message: "That place is outside Singapore." };
-  return { ok: true, place: { label: label.slice(0, 200).trim(), lat, lng } };
+  return { ok: true, place: { label: label.slice(0, 200).trim(), postal: postal ?? "", lat, lng } };
 }
